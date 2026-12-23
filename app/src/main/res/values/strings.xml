@@ -1,0 +1,311 @@
+<resources>
+    <string name="app_name">Mono Launcher</string>
+
+    <!-- Accessibility & General -->
+    <string name="cd_open_settings">Open launcher settings</string>
+    <string name="cd_open_drawer">Open app drawer</string>
+    <string name="cd_close_drawer">Close app drawer</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_navigate_back">Navigate back</string>
+    <string name="cd_battery_status">Battery level</string>
+    <string name="cd_charging">Charging</string>
+    <string name="cd_search_icon">Search</string>
+    <string name="cd_aurora_backdrop">Ambient liquid glass wallpaper backdrop</string>
+    <string name="cd_page_indicator">Home page indicator</string>
+
+    <!-- Home Screen -->
+    <string name="home_search_hint">Search</string>
+    <string name="home_swipe_up_hint">Swipe up for apps</string>
+    <string name="home_pinned_empty_title">Your Glass Canvas</string>
+    <string name="home_pinned_empty_subtitle">Long-press any app in the drawer and tap Pin to Home to place it here.</string>
+    <string name="home_open_drawer_action">Browse Apps</string>
+    <string name="home_page_label_hero">Home</string>
+    <string name="home_page_label_pinned">Page %1$d</string>
+
+    <!-- Home Screen Edit Mode -->
+    <string name="edit_mode_done">Done</string>
+    <string name="edit_mode_page_counter">%1$d / %2$d</string>
+    <string name="edit_mode_add_page">Add Page</string>
+    <string name="edit_mode_remove_page_cd">Remove page %1$d</string>
+    <string name="edit_mode_hero_fixed">Home (Fixed)</string>
+    <string name="edit_mode_empty_page">Empty Page</string>
+    <string name="edit_mode_reorder_hint">Drag pages to reorder • Tap to open</string>
+    <string name="edit_mode_toolbar_wallpapers">Wallpapers</string>
+    <string name="edit_mode_toolbar_style">System style</string>
+    <string name="edit_mode_toolbar_widgets">Widgets</string>
+    <string name="edit_mode_toolbar_settings">Settings</string>
+    <string name="msg_page_added">New page added</string>
+    <string name="msg_page_limit_reached">Maximum of 7 home pages reached</string>
+    <string name="msg_page_removed">Page removed</string>
+    <string name="msg_page_removed_merged">Page removed • Apps moved to previous page</string>
+    <string name="msg_page_removed_unpinned">Last editable page removed • Apps remain in Drawer</string>
+    <string name="msg_wallpaper_picker_unavailable">No system wallpaper picker available</string>
+
+    <!-- Inline Wallpapers & System Style Sheets -->
+    <string name="wallpapers_sheet_title">Wallpapers</string>
+    <string name="wallpapers_sheet_subtitle">Choose an Ambient Aurora backdrop or your system wallpaper</string>
+    <string name="wallpapers_aurora_dark">Dark Aurora</string>
+    <string name="wallpapers_aurora_light">Light Crystal</string>
+    <string name="wallpapers_system_live">Live System Wallpaper</string>
+    <string name="wallpapers_system_picker_button">Open System Wallpaper Picker</string>
+    <string name="system_style_sheet_title">System Style</string>
+    <string name="system_style_sheet_subtitle">Live theme, icon engine, and frosted glass tuning</string>
+
+    <!-- App Drawer -->
+    <string name="drawer_title">All Apps</string>
+    <string name="drawer_search_hint">Search installed apps…</string>
+    <string name="drawer_search_web_format">Search the web for \"%1$s\"</string>
+    <string name="drawer_search_web_subtitle">Open in your default browser</string>
+    <string name="drawer_no_apps_title">No matching apps</string>
+    <string name="drawer_no_apps_subtitle">Try another name or search the web above.</string>
+    <string name="drawer_loading">Indexing installed apps…</string>
+    <string name="drawer_app_count">%1$d apps</string>
+    <string name="drawer_tab_apps">Apps</string>
+    <string name="drawer_tab_widgets">Widgets</string>
+    <string name="drawer_widgets_subtitle">Pin, resize, and customize frosted glass widgets</string>
+
+    <!-- One-Swipe Pull-Down Glass Search Drawer -->
+    <string name="spotlight_title">Search or Ask</string>
+    <string name="spotlight_input_hint">Search or Ask</string>
+    <string name="spotlight_voice_cd">Voice search</string>
+    <string name="spotlight_voice_unavailable">Voice input is unavailable on this device</string>
+    <string name="spotlight_recent_apps">Recents</string>
+    <string name="spotlight_suggestions">Suggested</string>
+    <string name="spotlight_matching_apps">Matching Apps</string>
+    <string name="spotlight_ask_web_format">Ask or search \"%1$s\"</string>
+    <string name="spotlight_chip_all_apps">All Apps</string>
+    <string name="spotlight_chip_settings">Launcher Settings</string>
+    <string name="spotlight_chip_weather">Weather today</string>
+    <string name="spotlight_chip_news">Top news</string>
+    <string name="spotlight_chip_tips">Phone tips</string>
+    <string name="spotlight_close_hint">Swipe up or tap outside to close</string>
+
+    <!-- Glass Control Sheet & Widget Picker -->
+    <string name="cd_open_controls">Open quick controls</string>
+    <string name="control_sheet_title">Glass Controls</string>
+    <string name="control_sheet_subtitle">Instant theme, frost &amp; widget toggles</string>
+    <string name="control_sheet_widgets_button">Customize Glass Widgets</string>
+    <string name="control_sheet_all_settings_button">All Launcher Settings</string>
+    <string name="widget_picker_title">Glass Widgets</string>
+    <string name="widget_picker_subtitle">Choose widgets for your Home screen pages</string>
+    <string name="widget_clock_title">Clock &amp; Date Glass</string>
+    <string name="widget_clock_subtitle">Tabular time &amp; date card</string>
+    <string name="widget_battery_title">Battery Status Pill</string>
+    <string name="widget_battery_subtitle">Live charge percentage &amp; charging indicator</string>
+    <string name="widget_quick_stats_title">Quick Launcher Strip</string>
+    <string name="widget_quick_stats_subtitle">Installed app count &amp; instant shortcuts</string>
+    <string name="widget_weather_title">Live Weather Glass</string>
+    <string name="widget_weather_subtitle">Animated forecast, wind, humidity &amp; sun times</string>
+    <string name="widget_weather_size_label">Widget Size</string>
+    <string name="widget_weather_compact">Compact (2×2)</string>
+    <string name="widget_weather_wide">Wide (4×2)</string>
+    <string name="widget_weather_page_label">Placement</string>
+    <string name="widget_weather_place_hero">Home</string>
+    <string name="widget_weather_place_pinned">Page 2</string>
+    <string name="widget_weather_place_off">Hidden</string>
+    <string name="widget_health_title">Health Steps Glass</string>
+    <string name="widget_health_subtitle">Live device step counter sensor</string>
+    <string name="widget_health_steps_label">Steps today</string>
+    <string name="widget_health_enable_prompt">Tap to allow activity sensor</string>
+    <string name="widget_health_unavailable">0 steps</string>
+    <string name="widget_music_title">Music &amp; Origin Player</string>
+    <string name="widget_music_subtitle">Live audio status, play/pause &amp; hub access</string>
+    <string name="widget_music_open_island">Open Hub</string>
+    <string name="widget_stats_apps_format">%1$d apps indexed</string>
+    <string name="widget_stats_pinned_format">%1$d pinned</string>
+    <string name="widget_done_button">Done</string>
+    <string name="home_drag_reorder_hint">Long-press icons to drag, snap &amp; move across pages</string>
+    <string name="weather_refresh_cd">Refresh weather</string>
+    <string name="weather_precipitation">Precip</string>
+    <string name="weather_humidity">Humidity</string>
+    <string name="weather_wind">Wind</string>
+    <string name="weather_sunrise">Sunrise</string>
+    <string name="weather_sunset">Sunset</string>
+    <string name="weather_updated_format">Updated %1$s</string>
+    <string name="weather_offline_hint">Offline • Tap to retry</string>
+    <string name="weather_loading">Updating forecast…</string>
+    <string name="weather_city_picker_title">Choose Weather City</string>
+    <string name="weather_city_search_hint">Search any city…</string>
+    <string name="weather_use_location">Use Current Location</string>
+    <string name="weather_no_cities">No matching cities found</string>
+    <string name="weather_location_denied">Location permission denied. Search a city below.</string>
+    <string name="weather_location_unavailable">Could not detect location. Search a city below.</string>
+    <string name="weather_moved_to_hero">Weather widget moved to Home</string>
+    <string name="weather_moved_to_page">Weather widget moved to Page 2</string>
+
+    <!-- Origin Island Hub -->
+    <string name="cd_origin_island">Origin Island live hub</string>
+    <string name="island_title">Origin Island</string>
+    <string name="island_status_charging">Charging %1$d%%</string>
+    <string name="island_status_battery">%1$d%%</string>
+    <string name="island_status_music">Playing</string>
+    <string name="island_status_ready">Live</string>
+    <string name="island_status_timer_done">Timer done</string>
+    <string name="island_shortcuts_title">Quick Shortcuts</string>
+    <string name="island_shortcut_ai">Mono AI</string>
+    <string name="island_shortcut_camera">Camera</string>
+    <string name="island_shortcut_settings">Settings</string>
+    <string name="island_live_title">Live Status</string>
+    <string name="island_timer_title">Focus Timer</string>
+    <string name="island_timer_start">Start</string>
+    <string name="island_timer_pause">Pause</string>
+    <string name="island_timer_reset">Reset</string>
+    <string name="island_media_title">Media Playback</string>
+    <string name="island_media_active">Audio playing on device</string>
+    <string name="island_media_idle">No active audio</string>
+    <string name="island_media_toggle">Play / Pause</string>
+    <string name="island_alerts_title">Recent Status</string>
+    <string name="island_alert_default_home">Default launcher active</string>
+    <string name="island_alert_set_home">Tap Settings to set as default home</string>
+
+    <!-- Context Menu -->
+    <string name="menu_app_info">App Info</string>
+    <string name="menu_add_to_dock">Add to Dock</string>
+    <string name="menu_remove_from_dock">Remove from Dock</string>
+    <string name="menu_pin_to_home">Pin to Home</string>
+    <string name="menu_unpin_from_home">Remove from Home</string>
+    <string name="menu_uninstall">Uninstall</string>
+    <string name="menu_launch">Open</string>
+
+    <!-- Floating Quick Action Pill & Drag-and-Drop -->
+    <string name="quick_action_remove">Remove</string>
+    <string name="quick_action_app_info">App Info</string>
+    <string name="quick_action_resize">Resize</string>
+    <string name="quick_action_open">Open</string>
+    <string name="quick_action_city">City</string>
+    <string name="home_drop_slot_hint">Drop here</string>
+    <string name="widget_quick_clock">Clock &amp; Date</string>
+    <string name="widget_quick_weather">Weather</string>
+    <string name="widget_quick_health">Health Steps</string>
+    <string name="widget_quick_music">Music Player</string>
+    <string name="widget_quick_stats">Quick Stats</string>
+    <string name="widget_quick_battery">Battery</string>
+    <string name="widget_removed_format">%1$s removed</string>
+    <string name="widget_resized_compact">Weather resized to Compact (2×2)</string>
+    <string name="widget_resized_wide">Weather resized to Wide (4×2)</string>
+    <string name="msg_moved_to_page">Moved to Page %1$d</string>
+    <string name="msg_moved_to_dock">%1$s moved to Dock</string>
+
+    <!-- Feedback Messages -->
+    <string name="msg_added_to_dock">%1$s added to dock</string>
+    <string name="msg_removed_from_dock">%1$s removed from dock</string>
+    <string name="msg_dock_full">Dock is full (5 apps max). Remove one first.</string>
+    <string name="msg_pinned_to_home">%1$s pinned to Home</string>
+    <string name="msg_unpinned_from_home">%1$s removed from Home</string>
+    <string name="msg_app_not_available">Unable to open %1$s</string>
+    <string name="msg_uninstall_unavailable">This system app cannot be uninstalled</string>
+    <string name="msg_no_browser">No browser available for web search</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Launcher Settings</string>
+    <string name="settings_subtitle">Crafted for 120Hz fluidity</string>
+    <string name="settings_default_launcher_title">Default Home Launcher</string>
+    <string name="settings_default_launcher_active">Mono Launcher is active</string>
+    <string name="settings_default_launcher_inactive">Set as your default home screen for instant launch</string>
+    <string name="settings_set_default_button">Set as Default Launcher</string>
+    <string name="settings_default_badge">Active</string>
+
+    <string name="settings_section_appearance">Appearance &amp; Glass</string>
+    <string name="settings_theme_label">Theme Mode</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_theme_auto">Auto</string>
+
+    <string name="settings_backdrop_label">Wallpaper Backdrop</string>
+    <string name="settings_backdrop_system">System Wallpaper</string>
+    <string name="settings_backdrop_ambient">Ambient Aurora</string>
+    <string name="settings_backdrop_helper">System mode reveals your live wallpaper directly behind glass layers.</string>
+
+    <string name="settings_glass_transparency_label">Glass Transparency</string>
+    <string name="settings_glass_blur_label">Frosted Blur Intensity</string>
+    <string name="settings_preview_label">Live Glass Preview</string>
+    <string name="settings_preview_title">Liquid Glass</string>
+    <string name="settings_preview_subtitle">Frost silver • Cyan-Violet aurora</string>
+
+    <string name="settings_section_layout">Home &amp; Grid</string>
+    <string name="settings_grid_size_label">Grid Size</string>
+    <string name="settings_grid_4x5">4 × 5</string>
+    <string name="settings_grid_5x6">5 × 6</string>
+    <string name="settings_grid_helper">Applies to pinned Home pages and the Smart App Drawer.</string>
+    <string name="settings_icon_size_label">Icon Size</string>
+
+    <string name="settings_section_icons">3D Glass Icon Engine</string>
+    <string name="settings_icon_style_label">Icon Style Mode</string>
+    <string name="settings_icon_lock_title">Icon Style Lock</string>
+    <string name="settings_icon_lock_subtitle">Lock all apps into a uniform iOS-style continuous squircle</string>
+    <string name="settings_icon_lock_on">Locked</string>
+    <string name="settings_icon_lock_off">Unlocked</string>
+    <string name="settings_icon_style_glass_color">3D Glass</string>
+    <string name="settings_icon_style_glass_color_desc">Full original colors wrapped in a glossy 3D Liquid Glass squircle with inner highlight &amp; depth shadow.</string>
+    <string name="settings_icon_style_frosted_mono">Frosted Dark</string>
+    <string name="settings_icon_style_frosted_mono_desc">Translucent dark monochrome squircles with crisp silver-white glyphs.</string>
+    <string name="settings_icon_style_adaptive">Classic</string>
+    <string name="settings_icon_style_adaptive_desc">Classic Color Squircle with vibrant full-bleed icons and clean uniform edges.</string>
+    <string name="settings_icon_preview_label">Live Icon Preview</string>
+
+    <string name="settings_section_about">About &amp; More Apps</string>
+    <string name="settings_about_app_title">Mono Launcher</string>
+    <string name="settings_about_version_pill">Version 1.0.0.0</string>
+    <string name="settings_about_package_id">com.monobhai.launcher</string>
+    <string name="settings_about_build_line">Version 1.0.0.0 • com.monobhai.launcher • Debug</string>
+    <string name="settings_about_developer_label">Developer</string>
+    <string name="settings_about_developer_value">Mono Sayyed (Mono Bhai)</string>
+    <string name="settings_about_studio_label">Studio Location</string>
+    <string name="settings_about_studio_value">Shop No. 17, 1st Floor, Manish Market, Mumbai</string>
+    <string name="settings_about_specialty_label">Specialty</string>
+    <string name="settings_about_specialty_value">Mobile OS &amp; Smart Android Utility Applications</string>
+    <string name="settings_check_updates_button">Check for Updates</string>
+    <string name="settings_updates_dialog_title">You\'re Up to Date</string>
+    <string name="settings_updates_dialog_body">Mono Launcher Version 1.0.0.0 (Debug) is the latest build installed on your device.</string>
+    <string name="settings_updates_dialog_ok">Got it</string>
+    <string name="settings_more_apps_label">More Apps by Mono Bhai</string>
+    <string name="settings_mono_ai_chat_title">Mono AI Chat</string>
+    <string name="settings_mono_ai_chat_subtitle">Smart assistant companion app</string>
+    <string name="settings_mono_repair_title">Mono Mobile Repair</string>
+    <string name="settings_mono_repair_subtitle">Professional mobile service &amp; support</string>
+    <string name="settings_download_now">Download Now</string>
+    <string name="settings_open_or_store">Open or Store</string>
+    <string name="settings_version_format">Version %1$s • com.monobhai.launcher • Debug</string>
+    <string name="settings_footer_credit">Engineered for smooth 60/90/120Hz performance on Android 14–17</string>
+
+    <!-- Today Widgets Page -->
+    <string name="today_page_title">Today</string>
+    <string name="today_suggested_apps_title">Suggested Apps</string>
+    <string name="today_calendar_title">Calendar</string>
+    <string name="today_calendar_no_events">No events for today</string>
+    <string name="today_battery_title">Battery</string>
+    <string name="today_battery_charging">Charging</string>
+    <string name="today_battery_device">This Phone</string>
+    <string name="today_analog_clock_title">Clock</string>
+    <string name="today_photos_title">Memories</string>
+    <string name="today_photos_empty_title">Photo Memories</string>
+    <string name="today_photos_empty_cta">Tap to pick 3 photos</string>
+    <string name="today_photos_manage_cd">Choose collage photos</string>
+    <string name="today_photos_remove_cd">Remove photo</string>
+    <string name="today_weather_range_format">H:%2$d°C  L:%1$d°C</string>
+
+    <!-- App Drawer Suggestions & A-Z -->
+    <string name="drawer_suggestions_header">App suggestions</string>
+    <string name="drawer_all_apps_header">All apps</string>
+    <string name="drawer_fast_scroll_cd">Alphabet quick scroller</string>
+
+    <!-- App Library -->
+    <string name="app_library_title">App Library</string>
+    <string name="app_library_search_hint">App library</string>
+    <string name="app_library_no_results">No matching apps</string>
+    <string name="app_library_open_category_cd">Open %1$s category</string>
+
+    <!-- Liquid Glass App Folders -->
+    <string name="folder_default_name">Folder</string>
+    <string name="folder_rename_hint">Folder name</string>
+    <string name="folder_ungroup">Ungroup</string>
+    <string name="folder_remove_app_cd">Remove %1$s from folder</string>
+    <string name="folder_picker_title">Add to Folder</string>
+    <string name="folder_create_new">New Folder</string>
+    <string name="quick_action_folder">Folder</string>
+    <string name="msg_folder_created">Created folder \"%1$s\"</string>
+    <string name="msg_added_to_folder">Added %1$s to \"%2$s\"</string>
+    <string name="msg_folder_ungrouped">Folder ungrouped</string>
+    <string name="msg_removed_from_folder">Removed %1$s from folder</string>
+    <string name="msg_photos_updated">Photo collage updated</string>
+</resources>

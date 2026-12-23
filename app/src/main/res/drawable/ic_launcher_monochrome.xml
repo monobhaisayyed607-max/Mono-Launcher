@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Roofline silhouette -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M30,48 L54,28 L78,48"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.5" />
+    <!-- Mono M pillar silhouette -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M37,69 L37,51 C37,48 40,46 43,48 L54,57 L65,48 C68,46 71,48 71,51 L71,69"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.5" />
+    <!-- Forward launch swoosh arrow -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M30,72 C42,81 64,74 79,59 M79,59 L70,59 M79,59 L78,68"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.5" />
+</vector>

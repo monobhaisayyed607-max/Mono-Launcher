@@ -1,0 +1,6 @@
+{
+  "name": "Mono Launcher",
+  "description": "A lightweight 120Hz Android System Launcher with a permanent Dark 3D Liquid Glass UI, built-in iOS-style squircle icons, Origin Island live hub, swipe-down Search or Ask overlay, and Today widgets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
