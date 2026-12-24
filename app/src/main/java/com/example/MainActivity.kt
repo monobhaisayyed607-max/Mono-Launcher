@@ -594,6 +594,8 @@ class MainActivity : ComponentActivity() {
             isSettingsOpen -> (uiState.settings.blurIntensity * 22f).dp
             isDrawerOpen -> (uiState.settings.blurIntensity * 22f).dp
             isFolderOrCategoryOpen -> (uiState.settings.blurIntensity * 28f).dp
+            uiState.activeOverlay == ActiveOverlay.WALLPAPERS_SHEET ->
+              (uiState.settings.blurIntensity * 14f).dp
             effectiveSpotlightProgress > 0.08f ->
               MonoMotion.quantizedBlurDp(
                 rawProgress = effectiveSpotlightProgress.coerceIn(0f, 1f),
@@ -632,6 +634,9 @@ class MainActivity : ComponentActivity() {
           // Optional ambient aurora wallpaper (zooms gently out + softens behind Drawer or launching window).
           if (uiState.settings.backdropMode == BackdropMode.AMBIENT_AURORA) {
             AmbientAuroraBackdrop(
+              preset = uiState.settings.auroraPreset,
+              speed = uiState.settings.auroraSpeed,
+              glowIntensity = uiState.settings.auroraGlowIntensity,
               modifier =
                 Modifier.graphicsLayer {
                   scaleX = backdropScale
@@ -899,6 +904,7 @@ class MainActivity : ComponentActivity() {
             onSelectThemeMode = viewModel::setThemeMode,
             onSelectBackdropMode = viewModel::setBackdropMode,
             onSelectGridPreset = viewModel::setGridPreset,
+            onSelectDrawerSortMode = viewModel::setDrawerSortMode,
             onSelectIconStyleMode = viewModel::setIconStyleMode,
             onToggleIconStyleLock = viewModel::setIconStyleLock,
             onIconSizeChange = viewModel::setIconSizeDp,
@@ -949,6 +955,11 @@ class MainActivity : ComponentActivity() {
               viewModel.setBackdropMode(backdrop)
               if (theme != null) viewModel.setThemeMode(theme)
             },
+            onSelectAuroraPreset = viewModel::setAuroraPreset,
+            onAuroraSpeedChange = viewModel::setAuroraSpeed,
+            onAuroraGlowIntensityChange = viewModel::setAuroraGlowIntensity,
+            onBlurIntensityChange = viewModel::setBlurIntensity,
+            onResetAurora = viewModel::resetAuroraSettings,
             onOpenSystemWallpaperPicker = viewModel::openSystemWallpaperPicker,
           )
 

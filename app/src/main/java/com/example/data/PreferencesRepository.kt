@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AuroraPreset
 import com.example.model.BackdropMode
 import com.example.model.BuiltInWidgetCategory
 import com.example.model.DrawerSortMode
@@ -88,6 +89,13 @@ class PreferencesRepository(private val context: Context) {
       LauncherSettings(
         themeMode = resolvedThemeMode,
         backdropMode = resolvedBackdropMode,
+        auroraPreset = AuroraPreset.fromKey(prefs[KEY_AURORA_PRESET]),
+        auroraSpeed =
+          (prefs[KEY_AURORA_SPEED] ?: AuroraPreset.DEFAULT_SPEED)
+            .coerceIn(AuroraPreset.MIN_SPEED, AuroraPreset.MAX_SPEED),
+        auroraGlowIntensity =
+          (prefs[KEY_AURORA_GLOW_INTENSITY] ?: AuroraPreset.DEFAULT_GLOW_INTENSITY)
+            .coerceIn(AuroraPreset.MIN_GLOW_INTENSITY, AuroraPreset.MAX_GLOW_INTENSITY),
         gridPreset = GridPreset.fromKey(prefs[KEY_GRID_PRESET]),
         iconSizeDp = (prefs[KEY_ICON_SIZE_DP] ?: DEFAULT_ICON_SIZE_DP).coerceIn(44f, 64f),
         iconStyleMode = resolvedIconStyleMode,
@@ -147,6 +155,35 @@ class PreferencesRepository(private val context: Context) {
     context.launcherDataStore.edit {
       it[KEY_BACKDROP_MODE] = mode.key
       it[KEY_AURORA_BACKDROP_DEFAULT_V1] = true
+    }
+  }
+
+  suspend fun setAuroraPreset(preset: AuroraPreset) {
+    context.launcherDataStore.edit {
+      it[KEY_AURORA_PRESET] = preset.key
+      it[KEY_BACKDROP_MODE] = BackdropMode.AMBIENT_AURORA.key
+      it[KEY_AURORA_BACKDROP_DEFAULT_V1] = true
+    }
+  }
+
+  suspend fun setAuroraSpeed(speed: Float) {
+    val safe = speed.coerceIn(AuroraPreset.MIN_SPEED, AuroraPreset.MAX_SPEED)
+    context.launcherDataStore.edit { it[KEY_AURORA_SPEED] = safe }
+  }
+
+  suspend fun setAuroraGlowIntensity(intensity: Float) {
+    val safe = intensity.coerceIn(AuroraPreset.MIN_GLOW_INTENSITY, AuroraPreset.MAX_GLOW_INTENSITY)
+    context.launcherDataStore.edit { it[KEY_AURORA_GLOW_INTENSITY] = safe }
+  }
+
+  suspend fun resetAuroraSettings() {
+    context.launcherDataStore.edit {
+      it[KEY_BACKDROP_MODE] = BackdropMode.AMBIENT_AURORA.key
+      it[KEY_AURORA_BACKDROP_DEFAULT_V1] = true
+      it[KEY_AURORA_PRESET] = AuroraPreset.MIDNIGHT_AURORA.key
+      it[KEY_AURORA_SPEED] = AuroraPreset.DEFAULT_SPEED
+      it[KEY_AURORA_GLOW_INTENSITY] = AuroraPreset.DEFAULT_GLOW_INTENSITY
+      it[KEY_BLUR_INTENSITY] = DEFAULT_BLUR_INTENSITY
     }
   }
 
@@ -1340,6 +1377,9 @@ class PreferencesRepository(private val context: Context) {
     private val KEY_DARK_THEME_DEFAULT_APPLIED = booleanPreferencesKey("dark_theme_default_applied_v1")
     private val KEY_BACKDROP_MODE = stringPreferencesKey("backdrop_mode")
     private val KEY_AURORA_BACKDROP_DEFAULT_V1 = booleanPreferencesKey("aurora_backdrop_default_v1")
+    private val KEY_AURORA_PRESET = stringPreferencesKey("aurora_preset")
+    private val KEY_AURORA_SPEED = floatPreferencesKey("aurora_speed")
+    private val KEY_AURORA_GLOW_INTENSITY = floatPreferencesKey("aurora_glow_intensity")
     private val KEY_GRID_PRESET = stringPreferencesKey("grid_preset")
     private val KEY_ICON_SIZE_DP = floatPreferencesKey("icon_size_dp")
     private val KEY_ICON_STYLE_MODE = stringPreferencesKey("icon_style_mode")

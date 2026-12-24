@@ -27,6 +27,7 @@ import com.example.data.SystemStatusMonitor
 import com.example.data.WeatherRepository
 import com.example.model.ActiveOverlay
 import com.example.model.AppEntry
+import com.example.model.AuroraPreset
 import com.example.model.BackdropMode
 import com.example.model.BuiltInWidgetCategory
 import com.example.model.CityResult
@@ -898,6 +899,51 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     if (!appRepository.openSystemWallpaperPicker()) {
       showToast(appContext.getString(R.string.msg_wallpaper_picker_unavailable))
     }
+  }
+
+  fun setAuroraPreset(preset: AuroraPreset) {
+    _uiState.update { state ->
+      state.copy(
+        settings =
+          state.settings.copy(
+            backdropMode = BackdropMode.AMBIENT_AURORA,
+            auroraPreset = preset,
+          ),
+      )
+    }
+    viewModelScope.launch { preferencesRepository.setAuroraPreset(preset) }
+  }
+
+  fun setAuroraSpeed(speed: Float) {
+    val safe = speed.coerceIn(AuroraPreset.MIN_SPEED, AuroraPreset.MAX_SPEED)
+    _uiState.update { state ->
+      state.copy(settings = state.settings.copy(auroraSpeed = safe))
+    }
+    viewModelScope.launch { preferencesRepository.setAuroraSpeed(safe) }
+  }
+
+  fun setAuroraGlowIntensity(intensity: Float) {
+    val safe = intensity.coerceIn(AuroraPreset.MIN_GLOW_INTENSITY, AuroraPreset.MAX_GLOW_INTENSITY)
+    _uiState.update { state ->
+      state.copy(settings = state.settings.copy(auroraGlowIntensity = safe))
+    }
+    viewModelScope.launch { preferencesRepository.setAuroraGlowIntensity(safe) }
+  }
+
+  fun resetAuroraSettings() {
+    _uiState.update { state ->
+      state.copy(
+        settings =
+          state.settings.copy(
+            backdropMode = BackdropMode.AMBIENT_AURORA,
+            auroraPreset = AuroraPreset.MIDNIGHT_AURORA,
+            auroraSpeed = AuroraPreset.DEFAULT_SPEED,
+            auroraGlowIntensity = AuroraPreset.DEFAULT_GLOW_INTENSITY,
+            blurIntensity = 0.75f,
+          ),
+      )
+    }
+    viewModelScope.launch { preferencesRepository.resetAuroraSettings() }
   }
 
   fun openWidgetPicker() {

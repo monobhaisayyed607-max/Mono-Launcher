@@ -45,8 +45,22 @@
     <string name="msg_wallpaper_picker_unavailable">No system wallpaper picker available</string>
 
     <!-- Inline Wallpapers & System Style Sheets -->
-    <string name="wallpapers_sheet_title">Wallpapers</string>
-    <string name="wallpapers_sheet_subtitle">Choose an Ambient Aurora backdrop or your system wallpaper</string>
+    <string name="wallpapers_sheet_title">Ambient Aurora &amp; Glass</string>
+    <string name="wallpapers_sheet_subtitle">Live preview updates instantly behind this sheet</string>
+    <string name="wallpapers_section_themes">Aurora Themes</string>
+    <string name="wallpapers_section_controls">Dynamic Glass Controls</string>
+    <string name="wallpapers_section_system">System Wallpaper</string>
+    <string name="wallpapers_speed_label">Motion Speed</string>
+    <string name="wallpapers_speed_static">Static</string>
+    <string name="wallpapers_glow_label">Glow Intensity</string>
+    <string name="wallpapers_blur_label">Backdrop Blur</string>
+    <string name="wallpapers_reset">Reset</string>
+    <string name="aurora_preset_midnight">Midnight Aurora</string>
+    <string name="aurora_preset_cyber_violet">Cyber Violet</string>
+    <string name="aurora_preset_ocean_prism">Ocean Prism</string>
+    <string name="aurora_preset_solar_ember">Solar Ember</string>
+    <string name="aurora_preset_emerald_mist">Emerald Mist</string>
+    <string name="aurora_preset_rose_nebula">Rose Nebula</string>
     <string name="wallpapers_aurora_dark">Dark Aurora</string>
     <string name="wallpapers_aurora_light">Light Crystal</string>
     <string name="wallpapers_system_live">Live System Wallpaper</string>
@@ -385,6 +399,12 @@
     <string name="drawer_sort_az">A–Z</string>
     <string name="drawer_sort_most_used">Most Used</string>
     <string name="drawer_fast_scroll_cd">Alphabet quick scroller</string>
+    <string name="drawer_most_used_hint">Ranked by launch frequency</string>
+    <string name="drawer_most_used_empty_hint">Open apps to build your frequency ranking</string>
+    <string name="drawer_launch_count_badge">%1$d×</string>
+    <string name="drawer_launch_count_cd">Opened %1$d times</string>
+    <string name="settings_drawer_sort_label">App Drawer Sort</string>
+    <string name="settings_drawer_sort_helper">Order apps alphabetically or by how often you open them</string>
 
     <!-- App Library -->
     <string name="app_library_title">App Library</string>

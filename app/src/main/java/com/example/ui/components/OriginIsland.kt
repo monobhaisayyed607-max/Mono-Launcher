@@ -168,6 +168,11 @@ fun OriginIslandHost(
           }
         }
 
+      val islandTouchState =
+        rememberLiquidTouchGlassState(
+          maxTiltDegrees = if (island.isExpanded) 2.6f else 5.0f,
+        )
+
       Box(
         modifier =
           Modifier
@@ -178,6 +183,17 @@ fun OriginIslandHost(
                   dampingRatio = 0.8f,
                   stiffness = Spring.StiffnessMedium,
                 ),
+            )
+            .liquidTouchPointerObserver(islandTouchState)
+            .liquidTouchTiltTransform(
+              state = islandTouchState,
+              scale = { islandTouchState.pressScale.value },
+              translationYDp = { 0f },
+            )
+            .liquidTouchOuterGlow(
+              state = islandTouchState,
+              glass = glass,
+              cornerRadiusRatio = if (island.isExpanded) 0.16f else 0.50f,
             )
             .shadow(
               elevation = if (island.isExpanded) 24.dp else 14.dp,
@@ -210,9 +226,45 @@ fun OriginIslandHost(
                   ),
                 start = Offset(rimStart, 1f),
                 end = Offset(rimEnd, 1f),
-                strokeWidth = 1.5f,
+                strokeWidth = 1.dp.toPx(),
               )
+              if (island.isExpanded && size.height > 64.dp.toPx()) {
+                val sideStart = size.height * 0.16f
+                val sideEnd = size.height * 0.72f
+                val edgeInset = 0.9.dp.toPx()
+                drawLine(
+                  brush =
+                    Brush.verticalGradient(
+                      0.0f to Color.Transparent,
+                      0.45f to Color.White.copy(alpha = 0.28f),
+                      1.0f to Color.Transparent,
+                      startY = sideStart,
+                      endY = sideEnd,
+                    ),
+                  start = Offset(edgeInset, sideStart),
+                  end = Offset(edgeInset, sideEnd),
+                  strokeWidth = 0.95.dp.toPx(),
+                )
+                drawLine(
+                  brush =
+                    Brush.verticalGradient(
+                      0.0f to Color.Transparent,
+                      0.45f to glass.accentViolet.copy(alpha = 0.26f),
+                      1.0f to Color.Transparent,
+                      startY = sideStart,
+                      endY = sideEnd,
+                    ),
+                  start = Offset(size.width - edgeInset, sideStart),
+                  end = Offset(size.width - edgeInset, sideEnd),
+                  strokeWidth = 0.95.dp.toPx(),
+                )
+              }
             }
+            .liquidTouchGlassOverlay(
+              state = islandTouchState,
+              glass = glass,
+              shape = containerShape,
+            )
             .border(
               width = 1.dp,
               brush =

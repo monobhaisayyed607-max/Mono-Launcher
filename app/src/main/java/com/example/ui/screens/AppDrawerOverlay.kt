@@ -2,10 +2,16 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -181,17 +187,26 @@ fun AppDrawerOverlay(
     visible = visible,
     enter =
       fadeIn(animationSpec = MonoMotion.SpotlightSpring) +
+        scaleIn(initialScale = 0.94f, animationSpec = MonoMotion.SpotlightSpring) +
         slideInVertically(
-          initialOffsetY = { (it * 0.16f).toInt() },
+          initialOffsetY = { (it * 0.14f).toInt() },
           animationSpec = MonoMotion.SpotlightSlideSpring,
         ),
     exit =
       fadeOut(animationSpec = MonoMotion.SpotlightSpring) +
+        scaleOut(targetScale = 0.95f, animationSpec = MonoMotion.SpotlightSpring) +
         slideOutVertically(
-          targetOffsetY = { (it * 0.18f).toInt() },
+          targetOffsetY = { (it * 0.16f).toInt() },
           animationSpec = MonoMotion.SpotlightSlideSpring,
         ),
   ) {
+    val drawerLiftTiltX by
+      transition.animateFloat(
+        transitionSpec = { MonoMotion.SpotlightSpring },
+        label = "drawer_3d_lift_tilt",
+      ) { state ->
+        if (state == androidx.compose.animation.EnterExitState.Visible) 0f else 6.0f
+      }
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     var accumulatedSwipeDown by remember { mutableFloatStateOf(0f) }
@@ -312,7 +327,13 @@ fun AppDrawerOverlay(
         uiState.recentApps.take(columns)
       }
     val showSuggestions = trimmedQuery.isEmpty() && suggestedApps.isNotEmpty()
-    val sectionOffset = if (showSuggestions) 2 + suggestedApps.size else 0
+    val hasStandaloneSortHeader = !showSuggestions && trimmedQuery.isEmpty()
+    val sectionOffset =
+      when {
+        showSuggestions -> 2 + suggestedApps.size
+        hasStandaloneSortHeader -> 1
+        else -> 0
+      }
 
     // Precompute A-Z jump indices once whenever the app list changes.
     val letterIndexMap =
@@ -328,6 +349,31 @@ fun AppDrawerOverlay(
     val activeLetters = remember(letterIndexMap) { (('A'..'Z').toList() + '#') }
     var scrubbingLetter by remember { mutableStateOf<Char?>(null) }
     var scrubbingFraction by remember { mutableFloatStateOf(0f) }
+
+    // Smooth GPU-only spring fade & scale pulse when switching between A–Z and Most Used.
+    var previousSortMode by remember { mutableStateOf(sortMode) }
+    val sortGridAlpha = remember { Animatable(1f) }
+    val sortGridScale = remember { Animatable(1f) }
+    LaunchedEffect(sortMode) {
+      if (sortMode != previousSortMode) {
+        previousSortMode = sortMode
+        scrubbingLetter = null
+        sortGridAlpha.snapTo(0.62f)
+        sortGridScale.snapTo(0.955f)
+        launch {
+          sortGridAlpha.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = 500f),
+          )
+        }
+        launch {
+          sortGridScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.70f, stiffness = 420f),
+          )
+        }
+      }
+    }
 
     Box(
       modifier =
@@ -354,10 +400,13 @@ fun AppDrawerOverlay(
         modifier =
           Modifier.fillMaxSize()
             .graphicsLayer {
+              val dragRatio = (liveDrawerDragY / dismissThresholdPx).coerceIn(0f, 1.4f)
               translationY = liveDrawerDragY
               val shrink = (1f - (liveDrawerDragY / (dismissThresholdPx * 10f))).coerceIn(0.92f, 1f)
               scaleX = shrink
               scaleY = shrink
+              cameraDistance = 16f * this.density
+              rotationX = drawerLiftTiltX - dragRatio * 2.8f
             }
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
@@ -636,7 +685,17 @@ fun AppDrawerOverlay(
                     modifier =
                       Modifier.fillMaxSize()
                         .nestedScroll(elasticNestedScroll)
-                        .graphicsLayer { translationY = liveOverscrollY }
+                        .graphicsLayer {
+                          translationY = liveOverscrollY
+                          val elasticRatio = (liveOverscrollY / 120f).coerceIn(-1f, 1f)
+                          cameraDistance = 16f * this.density
+                          rotationX = elasticRatio * 2.6f
+                          val stretch = 1f + kotlin.math.abs(elasticRatio) * 0.014f
+                          val sortScale = sortGridScale.value
+                          scaleX = sortScale
+                          scaleY = stretch * sortScale
+                          alpha = sortGridAlpha.value
+                        }
                         .testTag("drawer_apps_grid"),
                   ) {
                     if (trimmedQuery.isNotEmpty()) {
@@ -676,6 +735,7 @@ fun AppDrawerOverlay(
                           app = app,
                           iconSize = uiState.settings.iconSizeDp.dp,
                           showLabel = true,
+                          enableLiquidTouch = true,
                           onClick = {
                             keyboardController?.hide()
                             onLaunchApp(app, itemBounds[0])
@@ -689,15 +749,22 @@ fun AppDrawerOverlay(
                         key = "all_apps_header",
                         contentType = "header",
                       ) {
-                        Text(
-                          text =
-                            stringResource(
-                              if (sortMode == DrawerSortMode.MOST_USED) R.string.drawer_most_used_header
-                              else R.string.drawer_all_apps_header,
-                            ),
-                          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                          color = glass.textSecondary,
-                          modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 2.dp),
+                        SortModeHeader(
+                          sortMode = sortMode,
+                          hasLaunchCounts = uiState.settings.appLaunchCounts.isNotEmpty(),
+                          modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 2.dp),
+                        )
+                      }
+                    } else if (hasStandaloneSortHeader) {
+                      item(
+                        span = { GridItemSpan(maxLineSpan) },
+                        key = "standalone_sort_header",
+                        contentType = "header",
+                      ) {
+                        SortModeHeader(
+                          sortMode = sortMode,
+                          hasLaunchCounts = uiState.settings.appLaunchCounts.isNotEmpty(),
+                          modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 2.dp),
                         )
                       }
                     }
@@ -719,23 +786,92 @@ fun AppDrawerOverlay(
                         contentType = { "app_tile" },
                       ) { app ->
                         val itemBounds = remember(app.packageName, app.activityName) { arrayOf(Rect.Zero) }
-                        LauncherAppIconTile(
-                          app = app,
-                          iconSize = uiState.settings.iconSizeDp.dp,
-                          showLabel = true,
-                          onClick = {
-                            keyboardController?.hide()
-                            onLaunchApp(app, itemBounds[0])
-                          },
-                          onLongClick = { onLongPressApp(app, "drawer") },
-                          onBoundsChanged = { itemBounds[0] = it },
-                        )
+                        val launchCount = uiState.settings.appLaunchCounts[app.packageName] ?: 0
+                        Box(
+                          modifier =
+                            Modifier.animateItem(
+                              fadeInSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                              placementSpec = spring(dampingRatio = 0.76f, stiffness = 380f),
+                              fadeOutSpec = spring(dampingRatio = 0.86f, stiffness = 480f),
+                            ),
+                        ) {
+                          LauncherAppIconTile(
+                            app = app,
+                            iconSize = uiState.settings.iconSizeDp.dp,
+                            showLabel = true,
+                            enableLiquidTouch = true,
+                            onClick = {
+                              keyboardController?.hide()
+                              onLaunchApp(app, itemBounds[0])
+                            },
+                            onLongClick = { onLongPressApp(app, "drawer") },
+                            onBoundsChanged = { itemBounds[0] = it },
+                            modifier = Modifier.fillMaxWidth(),
+                          )
+                          androidx.compose.animation.AnimatedVisibility(
+                            visible = sortMode == DrawerSortMode.MOST_USED && launchCount > 0,
+                            enter =
+                              fadeIn(animationSpec = spring(dampingRatio = 0.82f, stiffness = 480f)) +
+                                scaleIn(
+                                  initialScale = 0.6f,
+                                  animationSpec = spring(dampingRatio = 0.66f, stiffness = 440f),
+                                ),
+                            exit =
+                              fadeOut(animationSpec = spring(dampingRatio = 0.88f, stiffness = 540f)) +
+                                scaleOut(
+                                  targetScale = 0.6f,
+                                  animationSpec = spring(dampingRatio = 0.88f, stiffness = 540f),
+                                ),
+                            modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 6.dp),
+                          ) {
+                            val badgeCd = stringResource(R.string.drawer_launch_count_cd, launchCount)
+                            Box(
+                              modifier =
+                                Modifier.clip(CircleShape)
+                                  .background(
+                                    if (glass.isDark) Color(0xCC0D1B2A) else Color(0xD9FFFFFF),
+                                  )
+                                  .border(0.75.dp, glass.auroraBorderBrush, CircleShape)
+                                  .padding(horizontal = 5.dp, vertical = 1.dp)
+                                  .semantics { contentDescription = badgeCd }
+                                  .testTag("drawer_frequency_badge_${app.packageName}"),
+                            ) {
+                              Text(
+                                text = stringResource(R.string.drawer_launch_count_badge, launchCount),
+                                style =
+                                  MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                  ),
+                                color = glass.accentCyan,
+                                maxLines = 1,
+                              )
+                            }
+                          }
+                        }
                       }
                     }
                   }
 
-                  // Right-edge vertical A–Z fast scroller bar with instant scrubbing (only when sorted A–Z).
-                  if (trimmedQuery.isEmpty() && isAlphabeticalSort && filteredApps.size > 10) {
+                  // Right-edge vertical A–Z fast scroller bar with spring fade & scale on sort-mode switch.
+                  val showAzScroller = trimmedQuery.isEmpty() && isAlphabeticalSort && filteredApps.size > 10
+                  androidx.compose.animation.AnimatedVisibility(
+                    visible = showAzScroller,
+                    enter =
+                      fadeIn(animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f)) +
+                        scaleIn(
+                          initialScale = 0.88f,
+                          animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                        ),
+                    exit =
+                      fadeOut(animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f)) +
+                        scaleOut(
+                          targetScale = 0.88f,
+                          animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f),
+                        ),
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                  ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
                     val scrollerCd = stringResource(R.string.drawer_fast_scroll_cd)
                     fun handleScrubY(localY: Float, barHeight: Float) {
                       val frac = (localY / barHeight.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -853,6 +989,7 @@ fun AppDrawerOverlay(
                         }
                       }
                     }
+                    }
                   }
                 }
               }
@@ -917,20 +1054,85 @@ private fun DrawerSortBar(
       color = glass.textMuted,
       modifier = Modifier.padding(start = 4.dp, end = 2.dp),
     )
-    DrawerSortChip(
-      icon = Icons.Rounded.SortByAlpha,
-      label = stringResource(R.string.drawer_sort_az),
-      selected = selectedMode == DrawerSortMode.ALPHABETICAL,
-      onClick = { onSelectMode(DrawerSortMode.ALPHABETICAL) },
-      modifier = Modifier.testTag("drawer_sort_az_button"),
-    )
-    DrawerSortChip(
-      icon = Icons.AutoMirrored.Rounded.TrendingUp,
-      label = stringResource(R.string.drawer_sort_most_used),
-      selected = selectedMode == DrawerSortMode.MOST_USED,
-      onClick = { onSelectMode(DrawerSortMode.MOST_USED) },
-      modifier = Modifier.testTag("drawer_sort_most_used_button"),
-    )
+    LiquidGlassSurface(
+      shape = CircleShape,
+      elevated = false,
+      strongAuroraBorder = false,
+      shadowElevation = 6.dp,
+      liquidTiltMaxDegrees = 3.8f,
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        DrawerSortChip(
+          icon = Icons.Rounded.SortByAlpha,
+          label = stringResource(R.string.drawer_sort_az),
+          selected = selectedMode == DrawerSortMode.ALPHABETICAL,
+          onClick = { onSelectMode(DrawerSortMode.ALPHABETICAL) },
+          modifier = Modifier.testTag("drawer_sort_az_button"),
+        )
+        DrawerSortChip(
+          icon = Icons.AutoMirrored.Rounded.TrendingUp,
+          label = stringResource(R.string.drawer_sort_most_used),
+          selected = selectedMode == DrawerSortMode.MOST_USED,
+          onClick = { onSelectMode(DrawerSortMode.MOST_USED) },
+          modifier = Modifier.testTag("drawer_sort_most_used_button"),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun SortModeHeader(
+  sortMode: DrawerSortMode,
+  hasLaunchCounts: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val glass = MonoGlass
+  AnimatedContent(
+    targetState = sortMode,
+    transitionSpec = {
+      (fadeIn(animationSpec = spring(dampingRatio = 0.82f, stiffness = 440f)) +
+        scaleIn(
+          initialScale = 0.94f,
+          animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        ))
+        .togetherWith(
+          fadeOut(animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f)) +
+            scaleOut(
+              targetScale = 0.94f,
+              animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f),
+            ),
+        )
+    },
+    label = "drawer_sort_header_transition",
+    modifier = modifier,
+  ) { mode ->
+    Column {
+      Text(
+        text =
+          stringResource(
+            if (mode == DrawerSortMode.MOST_USED) R.string.drawer_most_used_header
+            else R.string.drawer_all_apps_header,
+          ),
+        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        color = glass.textSecondary,
+      )
+      if (mode == DrawerSortMode.MOST_USED) {
+        Text(
+          text =
+            stringResource(
+              if (!hasLaunchCounts) R.string.drawer_most_used_empty_hint
+              else R.string.drawer_most_used_hint,
+            ),
+          style = MaterialTheme.typography.labelSmall,
+          color = glass.textMuted,
+        )
+      }
+    }
   }
 }
 
@@ -943,21 +1145,46 @@ private fun DrawerSortChip(
   modifier: Modifier = Modifier,
 ) {
   val glass = MonoGlass
+  val chipScale by
+    animateFloatAsState(
+      targetValue = if (selected) 1.0f else 0.955f,
+      animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f),
+      label = "sort_chip_scale",
+    )
+  val bgStart by
+    animateColorAsState(
+      targetValue = if (selected) glass.accentCyan.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f),
+      animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
+      label = "sort_chip_bg_start",
+    )
+  val bgEnd by
+    animateColorAsState(
+      targetValue = if (selected) glass.accentViolet.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f),
+      animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
+      label = "sort_chip_bg_end",
+    )
+  val iconTint by
+    animateColorAsState(
+      targetValue = if (selected) glass.accentCyan else glass.textSecondary,
+      animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
+      label = "sort_chip_icon_tint",
+    )
+  val textTint by
+    animateColorAsState(
+      targetValue = if (selected) glass.textPrimary else glass.textSecondary,
+      animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
+      label = "sort_chip_text_tint",
+    )
   Row(
     modifier =
       modifier
+        .graphicsLayer {
+          scaleX = chipScale
+          scaleY = chipScale
+        }
         .minimumInteractiveComponentSize()
         .clip(CircleShape)
-        .background(
-          if (selected) {
-            Brush.linearGradient(
-              listOf(glass.accentCyan.copy(alpha = 0.24f), glass.accentViolet.copy(alpha = 0.22f)),
-            )
-          } else {
-            val muted = Color.White.copy(alpha = 0.06f)
-            Brush.linearGradient(listOf(muted, muted))
-          },
-        )
+        .background(Brush.linearGradient(listOf(bgStart, bgEnd)))
         .border(
           width = if (selected) 1.dp else 0.75.dp,
           brush = if (selected) glass.auroraBorderBrush else glass.subtleFrostBorderBrush,
@@ -975,7 +1202,7 @@ private fun DrawerSortChip(
     Icon(
       imageVector = icon,
       contentDescription = null,
-      tint = if (selected) glass.accentCyan else glass.textSecondary,
+      tint = iconTint,
       modifier = Modifier.size(15.dp),
     )
     Text(
@@ -984,7 +1211,7 @@ private fun DrawerSortChip(
         MaterialTheme.typography.labelMedium.copy(
           fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         ),
-      color = if (selected) glass.textPrimary else glass.textSecondary,
+      color = textTint,
       maxLines = 1,
     )
   }

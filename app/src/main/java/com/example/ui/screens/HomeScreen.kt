@@ -775,14 +775,14 @@ fun HomeScreen(
                 }
                 else -> {
                   val eased = absOffset * absOffset * (3f - 2f * absOffset)
-                  val pageScale = lerp(1.0f, 0.90f, eased)
-                  cameraDistance = 14f * this.density
-                  rotationY = signedOffset * -7.5f
+                  val pageScale = lerp(1.0f, 0.91f, eased)
+                  cameraDistance = 16f * this.density
+                  rotationY = signedOffset * -9.0f
                   scaleX = pageScale
                   scaleY = pageScale
-                  alpha = lerp(1.0f, 0.42f, eased)
-                  translationX = signedOffset * (-size.width * 0.038f)
-                  translationY = eased * (10f * this.density)
+                  alpha = lerp(1.0f, 0.44f, eased)
+                  translationX = signedOffset * (-size.width * 0.045f)
+                  translationY = eased * (12f * this.density)
                 }
               }
             },
@@ -823,6 +823,10 @@ fun HomeScreen(
               HeroHomePage(
                 uiState = uiState,
                 draggingWidgetKind = activeDragWidget?.takeIf { it.originPageIndex == heroPagerIdx }?.kind,
+                pageOffsetProvider = {
+                  ((pagerState.currentPage - heroPagerIdx) + pagerState.currentPageOffsetFraction)
+                    .coerceIn(-1f, 1f)
+                },
                 onWidgetBoundsChanged = { kind, rect -> heroWidgetBounds[kind] = rect },
                 onStartWidgetDrag = { kind, rect, localOffset ->
                   haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1247,6 +1251,7 @@ private fun FloatingWidgetGhostContent(
         status = uiState.systemStatus,
         showClock = uiState.settings.showClockWidget,
         showBattery = uiState.settings.showBatteryWidget,
+        enableLiquidTouch = false,
         modifier = Modifier.fillMaxSize(),
       )
     HomeWidgetKind.WEATHER ->
@@ -1274,6 +1279,7 @@ private fun FloatingWidgetGhostContent(
         pinnedCount = uiState.pinnedApps.size,
         onOpenDrawer = onOpenDrawer,
         onOpenSettings = onOpenSettings,
+        enableLiquidTouch = false,
       )
   }
 }
@@ -1283,6 +1289,7 @@ private fun FloatingWidgetGhostContent(
 private fun HeroHomePage(
   uiState: LauncherUiState,
   draggingWidgetKind: HomeWidgetKind?,
+  pageOffsetProvider: () -> Float = { 0f },
   onWidgetBoundsChanged: (HomeWidgetKind, Rect) -> Unit,
   onStartWidgetDrag: (HomeWidgetKind, Rect, Offset) -> Unit,
   onWidgetDrag: (Offset) -> Unit,
@@ -1363,13 +1370,29 @@ private fun HeroHomePage(
         settings.weatherPlacement == WeatherPlacement.HERO
 
     if (useCombinedTopRow) {
-      // Sleek frosted Dark 3D Liquid Glass Clock/Weather card + compact swipeable Today Stack.
-      HeroTopWidgetsRow(
-        uiState = uiState,
-        onRefreshWeather = onRefreshWeather,
-        onOpenWeatherCityPicker = onOpenWeatherCityPicker,
-        onOpenCalendar = onOpenCalendar,
-      )
+      // Sleek frosted Dark 3D Liquid Glass Clock/Weather card + compact swipeable Today Stack
+      // with subtle recessed parallax shift during horizontal page swipes.
+      Box(
+        modifier =
+          Modifier.fillMaxWidth().graphicsLayer {
+            val offset = pageOffsetProvider()
+            if (offset.absoluteValue > 0.001f) {
+              cameraDistance = 16f * density
+              translationX = offset * (-size.width * 0.075f)
+              rotationY = offset * -2.8f
+            } else {
+              translationX = 0f
+              rotationY = 0f
+            }
+          },
+      ) {
+        HeroTopWidgetsRow(
+          uiState = uiState,
+          onRefreshWeather = onRefreshWeather,
+          onOpenWeatherCityPicker = onOpenWeatherCityPicker,
+          onOpenCalendar = onOpenCalendar,
+        )
+      }
       // Still render any extra user-enabled hero cards below (Health, Music, Quick Stats).
       settings.heroWidgetOrder.forEach { kind ->
         val visible =
@@ -1528,7 +1551,12 @@ private fun HeroHomePage(
       val iconSize = settings.iconSizeDp.coerceIn(48f, 58f).dp
       val rows = heroFavoriteApps.chunked(4)
       Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier =
+          Modifier.fillMaxWidth().graphicsLayer {
+            val offset = pageOffsetProvider()
+            translationX =
+              if (offset.absoluteValue > 0.001f) offset * (size.width * 0.028f) else 0f
+          },
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         rows.forEach { rowApps ->
@@ -1906,6 +1934,7 @@ private fun ClockBatteryGlassWidget(
   status: SystemStatus,
   showClock: Boolean,
   showBattery: Boolean,
+  enableLiquidTouch: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   val glass = MonoGlass
@@ -1914,6 +1943,7 @@ private fun ClockBatteryGlassWidget(
     shape = RoundedCornerShape(30.dp),
     shadowElevation = 18.dp,
     strongAuroraBorder = true,
+    enableLiquidTouch = enableLiquidTouch,
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 22.dp),
@@ -2001,12 +2031,14 @@ private fun QuickStatsGlassWidget(
   pinnedCount: Int,
   onOpenDrawer: () -> Unit,
   onOpenSettings: () -> Unit,
+  enableLiquidTouch: Boolean = true,
 ) {
   val glass = MonoGlass
   LiquidGlassSurface(
     shape = RoundedCornerShape(24.dp),
     shadowElevation = 14.dp,
     strongAuroraBorder = true,
+    enableLiquidTouch = enableLiquidTouch,
     modifier = Modifier.fillMaxWidth().testTag("hero_quick_stats_widget"),
   ) {
     Row(
@@ -2084,6 +2116,7 @@ private fun CompactSearchCapsule(
       elevated = false,
       strongAuroraBorder = true,
       shadowElevation = 10.dp,
+      liquidTiltMaxDegrees = 5.5f,
     ) {
       Row(
         modifier = Modifier.height(34.dp).padding(horizontal = 16.dp),

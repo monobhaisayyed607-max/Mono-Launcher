@@ -98,9 +98,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.SortByAlpha
 import com.example.R
 import com.example.model.AppEntry
 import com.example.model.BackdropMode
+import com.example.model.DrawerSortMode
 import com.example.model.GestureAction
 import com.example.model.GridPreset
 import com.example.model.IconStyleMode
@@ -137,6 +140,7 @@ fun SettingsScreen(
   onSelectThemeMode: (ThemeMode) -> Unit,
   onSelectBackdropMode: (BackdropMode) -> Unit,
   onSelectGridPreset: (GridPreset) -> Unit,
+  onSelectDrawerSortMode: (DrawerSortMode) -> Unit,
   onSelectIconStyleMode: (IconStyleMode) -> Unit,
   onToggleIconStyleLock: (Boolean) -> Unit,
   onIconSizeChange: (Float) -> Unit,
@@ -385,6 +389,120 @@ fun SettingsScreen(
                   valueRange = 44f..64f,
                   onValueChange = onIconSizeChange,
                   testTag = "settings_icon_size_slider",
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+                HorizontalDivider(color = glass.dividerColor, thickness = 0.75.dp)
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                  text = stringResource(R.string.settings_drawer_sort_label),
+                  style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                  color = glass.textPrimary,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  val azSelected = settings.drawerSortMode == DrawerSortMode.ALPHABETICAL
+                  val usedSelected = settings.drawerSortMode == DrawerSortMode.MOST_USED
+                  Box(
+                    modifier =
+                      Modifier.weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                          if (azSelected) {
+                            Brush.linearGradient(
+                              listOf(glass.accentCyan.copy(alpha = 0.24f), glass.accentViolet.copy(alpha = 0.22f)),
+                            )
+                          } else {
+                            val muted = Color.White.copy(alpha = 0.06f)
+                            Brush.linearGradient(listOf(muted, muted))
+                          },
+                        )
+                        .border(
+                          width = if (azSelected) 1.dp else 0.75.dp,
+                          brush = if (azSelected) glass.auroraBorderBrush else glass.subtleFrostBorderBrush,
+                          shape = RoundedCornerShape(16.dp),
+                        )
+                        .clickable { onSelectDrawerSortMode(DrawerSortMode.ALPHABETICAL) }
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .testTag("settings_drawer_sort_az"),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.SortByAlpha,
+                        contentDescription = null,
+                        tint = if (azSelected) glass.accentCyan else glass.textSecondary,
+                        modifier = Modifier.size(16.dp),
+                      )
+                      Text(
+                        text = stringResource(R.string.drawer_sort_az),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                          fontWeight = if (azSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = if (azSelected) glass.textPrimary else glass.textSecondary,
+                        maxLines = 1,
+                      )
+                    }
+                  }
+                  Box(
+                    modifier =
+                      Modifier.weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                          if (usedSelected) {
+                            Brush.linearGradient(
+                              listOf(glass.accentCyan.copy(alpha = 0.24f), glass.accentViolet.copy(alpha = 0.22f)),
+                            )
+                          } else {
+                            val muted = Color.White.copy(alpha = 0.06f)
+                            Brush.linearGradient(listOf(muted, muted))
+                          },
+                        )
+                        .border(
+                          width = if (usedSelected) 1.dp else 0.75.dp,
+                          brush = if (usedSelected) glass.auroraBorderBrush else glass.subtleFrostBorderBrush,
+                          shape = RoundedCornerShape(16.dp),
+                        )
+                        .clickable { onSelectDrawerSortMode(DrawerSortMode.MOST_USED) }
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .testTag("settings_drawer_sort_most_used"),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
+                        contentDescription = null,
+                        tint = if (usedSelected) glass.accentCyan else glass.textSecondary,
+                        modifier = Modifier.size(16.dp),
+                      )
+                      Text(
+                        text = stringResource(R.string.drawer_sort_most_used),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                          fontWeight = if (usedSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = if (usedSelected) glass.textPrimary else glass.textSecondary,
+                        maxLines = 1,
+                      )
+                    }
+                  }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                  text = stringResource(R.string.settings_drawer_sort_helper),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = glass.textMuted,
                 )
               }
             }

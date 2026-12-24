@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,7 +56,11 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
+import com.example.model.AuroraPreset
+import com.example.ui.components.AuroraDynamicControlsCard
+import com.example.ui.components.AuroraPresetGrid
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -704,10 +709,16 @@ fun WallpapersSheetOverlay(
   uiState: LauncherUiState,
   onDismiss: () -> Unit,
   onSelectBackdropAndTheme: (BackdropMode, ThemeMode?) -> Unit,
+  onSelectAuroraPreset: (AuroraPreset) -> Unit,
+  onAuroraSpeedChange: (Float) -> Unit,
+  onAuroraGlowIntensityChange: (Float) -> Unit,
+  onBlurIntensityChange: (Float) -> Unit,
+  onResetAurora: () -> Unit,
   onOpenSystemWallpaperPicker: () -> Unit,
 ) {
   val glass = MonoGlass
   val settings = uiState.settings
+  val isAuroraActive = settings.backdropMode == BackdropMode.AMBIENT_AURORA
 
   AnimatedVisibility(
     visible = visible,
@@ -717,7 +728,8 @@ fun WallpapersSheetOverlay(
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .background(glass.overlayScrimColor.copy(alpha = (glass.overlayScrimColor.alpha * 0.72f).coerceIn(0.22f, 0.62f)))
+          // Light scrim keeps the live aurora mesh wallpaper clearly visible while adjusting presets & sliders.
+          .background(glass.overlayScrimColor.copy(alpha = 0.28f))
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
@@ -731,7 +743,8 @@ fun WallpapersSheetOverlay(
           Modifier.fillMaxWidth()
             .widthIn(max = 520.dp)
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .heightIn(max = 610.dp)
             .animateEnterExit(
               enter =
                 slideInVertically(
@@ -754,30 +767,64 @@ fun WallpapersSheetOverlay(
         strongAuroraBorder = true,
         shadowElevation = 24.dp,
       ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp)) {
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .verticalScroll(rememberScrollState())
+              .padding(horizontal = 18.dp, vertical = 16.dp),
+        ) {
+          // Header with Reset pill and 48dp Close button.
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Icon(
-              imageVector = Icons.Rounded.Wallpaper,
-              contentDescription = null,
-              tint = glass.accentCyan,
-              modifier = Modifier.size(22.dp),
-            )
+            Box(
+              modifier =
+                Modifier.size(38.dp)
+                  .clip(RoundedCornerShape(13.dp))
+                  .background(settings.auroraPreset.accentColor.copy(alpha = 0.22f))
+                  .border(0.8.dp, settings.auroraPreset.accentColor.copy(alpha = 0.55f), RoundedCornerShape(13.dp)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Wallpaper,
+                contentDescription = null,
+                tint = settings.auroraPreset.accentColor,
+                modifier = Modifier.size(20.dp),
+              )
+            }
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = stringResource(R.string.wallpapers_sheet_title),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = glass.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
               Text(
                 text = stringResource(R.string.wallpapers_sheet_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = glass.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+              )
+            }
+            Box(
+              modifier =
+                Modifier.minimumInteractiveComponentSize()
+                  .clip(CircleShape)
+                  .background(Color.White.copy(alpha = 0.12f))
+                  .border(0.8.dp, glass.subtleFrostBorderBrush, CircleShape)
+                  .clickable(onClick = onResetAurora)
+                  .padding(horizontal = 11.dp, vertical = 6.dp)
+                  .testTag("wallpaper_reset_aurora"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                text = stringResource(R.string.wallpapers_reset),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = glass.textPrimary,
               )
             }
             IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
@@ -789,20 +836,50 @@ fun WallpapersSheetOverlay(
             }
           }
 
-          Spacer(modifier = Modifier.height(14.dp))
-
-          // Ambient Aurora dark wallpaper swatch (Dark 3D Liquid Glass is locked permanently).
-          WallpaperSwatchCard(
-            imageRes = R.drawable.img_aurora_dark_1797954941718,
-            label = stringResource(R.string.wallpapers_aurora_dark),
-            selected = settings.backdropMode == BackdropMode.AMBIENT_AURORA,
-            onClick = { onSelectBackdropAndTheme(BackdropMode.AMBIENT_AURORA, ThemeMode.DARK) },
-            modifier = Modifier.fillMaxWidth().testTag("wallpaper_swatch_dark"),
-          )
-
           Spacer(modifier = Modifier.height(12.dp))
 
-          // Live System Wallpaper toggle pill.
+          // 6 Curated Animated Aurora Theme Swatches.
+          Text(
+            text = stringResource(R.string.wallpapers_section_themes),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = glass.textSecondary,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+          )
+          AuroraPresetGrid(
+            selectedPreset = settings.auroraPreset,
+            isAuroraActive = isAuroraActive,
+            glowIntensity = settings.auroraGlowIntensity,
+            onSelectPreset = onSelectAuroraPreset,
+          )
+
+          Spacer(modifier = Modifier.height(14.dp))
+
+          // Live Speed, Glow Intensity, and Backdrop Blur controls.
+          Text(
+            text = stringResource(R.string.wallpapers_section_controls),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = glass.textSecondary,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+          )
+          AuroraDynamicControlsCard(
+            speed = settings.auroraSpeed,
+            glowIntensity = settings.auroraGlowIntensity,
+            blurIntensity = settings.blurIntensity,
+            onSpeedChange = onAuroraSpeedChange,
+            onGlowIntensityChange = onAuroraGlowIntensityChange,
+            onBlurIntensityChange = onBlurIntensityChange,
+            accentColor = settings.auroraPreset.accentColor,
+          )
+
+          Spacer(modifier = Modifier.height(14.dp))
+
+          // Live System Wallpaper toggle & Android chooser shortcut.
+          Text(
+            text = stringResource(R.string.wallpapers_section_system),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = glass.textSecondary,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+          )
           SheetTogglePill(
             icon = Icons.Rounded.Wallpaper,
             label = stringResource(R.string.wallpapers_system_live),
@@ -813,7 +890,6 @@ fun WallpapersSheetOverlay(
 
           Spacer(modifier = Modifier.height(10.dp))
 
-          // Android system wallpaper chooser action button.
           Box(
             modifier =
               Modifier.fillMaxWidth()
@@ -821,7 +897,10 @@ fun WallpapersSheetOverlay(
                 .clip(RoundedCornerShape(18.dp))
                 .background(
                   Brush.linearGradient(
-                    listOf(glass.accentCyan.copy(alpha = 0.28f), glass.accentViolet.copy(alpha = 0.26f)),
+                    listOf(
+                      settings.auroraPreset.accentColor.copy(alpha = 0.28f),
+                      glass.accentViolet.copy(alpha = 0.26f),
+                    ),
                   ),
                 )
                 .border(1.dp, glass.auroraBorderBrush, RoundedCornerShape(18.dp))

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -9,6 +10,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import com.example.model.AuroraPreset
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -83,7 +89,8 @@ import com.example.ui.theme.MonoIconStyleLock
 
 /**
  * Signature 3D Liquid Glass surface featuring layered translucency, directional inner specular
- * sheen, ambient depth shadow, and a frost-silver cyan-violet aurora hairline border.
+ * sheen, ambient depth shadow, crisp 1dp top/side specular edge refraction, and interactive
+ * liquid touch ripples with subtle 3D tilt and spring bounce-back.
  */
 @Composable
 fun LiquidGlassSurface(
@@ -92,15 +99,37 @@ fun LiquidGlassSurface(
   elevated: Boolean = false,
   strongAuroraBorder: Boolean = true,
   shadowElevation: Dp = 14.dp,
+  enableLiquidTouch: Boolean = true,
+  liquidTiltMaxDegrees: Float = 3.2f,
   content: @Composable BoxScope.() -> Unit,
 ) {
   val glass = MonoGlass
   val fillColor = if (elevated) glass.glassElevatedFillColor else glass.glassFillColor
   val borderBrush = if (strongAuroraBorder) glass.auroraBorderBrush else glass.subtleFrostBorderBrush
+  val liquidTouchState =
+    if (enableLiquidTouch) rememberLiquidTouchGlassState(maxTiltDegrees = liquidTiltMaxDegrees) else null
 
   Box(
     modifier =
       modifier
+        .let { base ->
+          if (liquidTouchState != null) {
+            base
+              .liquidTouchPointerObserver(liquidTouchState)
+              .liquidTouchTiltTransform(
+                state = liquidTouchState,
+                scale = { liquidTouchState.pressScale.value },
+                translationYDp = { 0f },
+              )
+              .liquidTouchOuterGlow(
+                state = liquidTouchState,
+                glass = glass,
+                cornerRadiusRatio = 0.18f,
+              )
+          } else {
+            base
+          }
+        }
         .shadow(
           elevation = shadowElevation,
           shape = shape,
@@ -112,12 +141,17 @@ fun LiquidGlassSurface(
         .background(fillColor)
         .background(glass.innerSheenBrush)
         .drawWithCache {
-          // Cache top specular highlight & bottom bevel brushes per card size for zero-alloc 120Hz scroll/paging.
+          // Cache top/side specular highlights & bottom bevel brushes per card size for zero-alloc 120Hz scroll/paging.
           val insetX = (size.width * 0.12f).coerceAtMost(28.dp.toPx())
+          val insetY = (size.height * 0.18f).coerceAtMost(26.dp.toPx())
           val hasHighlight = size.width > insetX * 2f
+          val hasSideHighlight = size.height > insetY * 2f + 12.dp.toPx()
           val topY = 0.85.dp.toPx()
           val bottomY = size.height - 0.85.dp.toPx()
+          val leftX = 0.85.dp.toPx()
+          val rightX = size.width - 0.85.dp.toPx()
           val topStrokePx = 1.dp.toPx()
+          val sideStrokePx = 0.95.dp.toPx()
           val bottomStrokePx = 0.9.dp.toPx()
           val specFactor = (glass.specularHighlightOpacity / 0.75f).coerceIn(0f, 1.35f)
           val topBrush =
@@ -126,13 +160,46 @@ fun LiquidGlassSurface(
                 colors =
                   listOf(
                     Color.Transparent,
-                    Color.White.copy(alpha = ((if (glass.isDark) 0.34f else 0.78f) * specFactor).coerceIn(0f, 0.92f)),
-                    Color.White.copy(alpha = ((if (glass.isDark) 0.50f else 0.92f) * specFactor).coerceIn(0f, 0.98f)),
-                    Color.White.copy(alpha = ((if (glass.isDark) 0.34f else 0.78f) * specFactor).coerceIn(0f, 0.92f)),
+                    Color.White.copy(alpha = ((if (glass.isDark) 0.36f else 0.78f) * specFactor).coerceIn(0f, 0.92f)),
+                    Color.White.copy(alpha = ((if (glass.isDark) 0.56f else 0.92f) * specFactor).coerceIn(0f, 0.98f)),
+                    Color.White.copy(alpha = ((if (glass.isDark) 0.36f else 0.78f) * specFactor).coerceIn(0f, 0.92f)),
                     Color.Transparent,
                   ),
                 startX = insetX,
                 endX = size.width - insetX,
+              )
+            } else {
+              null
+            }
+          val sideEndY = (size.height * 0.72f).coerceAtLeast(insetY + 1f)
+          val leftSideBrush =
+            if (hasSideHighlight && specFactor > 0.01f) {
+              Brush.verticalGradient(
+                colors =
+                  listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = ((if (glass.isDark) 0.26f else 0.54f) * specFactor).coerceIn(0f, 0.68f)),
+                    glass.accentCyan.copy(alpha = ((if (glass.isDark) 0.14f else 0.22f) * specFactor).coerceIn(0f, 0.36f)),
+                    Color.Transparent,
+                  ),
+                startY = insetY,
+                endY = sideEndY,
+              )
+            } else {
+              null
+            }
+          val rightSideBrush =
+            if (hasSideHighlight && specFactor > 0.01f) {
+              Brush.verticalGradient(
+                colors =
+                  listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = ((if (glass.isDark) 0.20f else 0.44f) * specFactor).coerceIn(0f, 0.56f)),
+                    glass.accentViolet.copy(alpha = ((if (glass.isDark) 0.16f else 0.24f) * specFactor).coerceIn(0f, 0.38f)),
+                    Color.Transparent,
+                  ),
+                startY = insetY,
+                endY = sideEndY,
               )
             } else {
               null
@@ -163,6 +230,22 @@ fun LiquidGlassSurface(
                 strokeWidth = topStrokePx,
               )
             }
+            if (leftSideBrush != null) {
+              drawLine(
+                brush = leftSideBrush,
+                start = Offset(leftX, insetY),
+                end = Offset(leftX, sideEndY),
+                strokeWidth = sideStrokePx,
+              )
+            }
+            if (rightSideBrush != null) {
+              drawLine(
+                brush = rightSideBrush,
+                start = Offset(rightX, insetY),
+                end = Offset(rightX, sideEndY),
+                strokeWidth = sideStrokePx,
+              )
+            }
             if (bottomBrush != null) {
               drawLine(
                 brush = bottomBrush,
@@ -173,18 +256,34 @@ fun LiquidGlassSurface(
             }
           }
         }
+        .let { base ->
+          if (liquidTouchState != null) {
+            base.liquidTouchGlassOverlay(
+              state = liquidTouchState,
+              glass = glass,
+              shape = shape,
+            )
+          } else {
+            base
+          }
+        }
         .border(width = 1.dp, brush = borderBrush, shape = shape),
     content = content,
   )
 }
 
 /**
- * Smooth, deep aurora mesh gradient wallpaper rendered on the GPU via `Canvas` (rich dark navy,
- * royal blue, deep violet, and soft glowing cyan/indigo highlights) with gentle ambient drift so
- * every frosted glass card, Origin Island, Search pill, and Dock stays crisp and legible.
+ * Smooth, deep aurora mesh gradient wallpaper rendered on the GPU via `Canvas` with 6 curated
+ * animated themes, smooth color crossfading, adjustable motion speed (0.0x pauses cleanly),
+ * and live glow intensity scaling.
  */
 @Composable
-fun AmbientAuroraBackdrop(modifier: Modifier = Modifier) {
+fun AmbientAuroraBackdrop(
+  preset: AuroraPreset = AuroraPreset.MIDNIGHT_AURORA,
+  speed: Float = AuroraPreset.DEFAULT_SPEED,
+  glowIntensity: Float = AuroraPreset.DEFAULT_GLOW_INTENSITY,
+  modifier: Modifier = Modifier,
+) {
   val glass = MonoGlass
   if (!glass.isDark) {
     Box(modifier = modifier.fillMaxSize()) {
@@ -212,42 +311,61 @@ fun AmbientAuroraBackdrop(modifier: Modifier = Modifier) {
     return
   }
 
-  val infinite = rememberInfiniteTransition(label = "home_aurora_mesh")
-  val phase by
-    infinite.animateFloat(
-      initialValue = 0f,
-      targetValue = (2.0 * kotlin.math.PI).toFloat(),
-      animationSpec = infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Restart),
-      label = "home_aurora_phase",
-    )
+  val colorSpec = tween<Color>(durationMillis = 480)
+  val baseTop by animateColorAsState(preset.baseTop, colorSpec, label = "aurora_base_top")
+  val baseUpperMid by animateColorAsState(preset.baseUpperMid, colorSpec, label = "aurora_base_umid")
+  val baseLowerMid by animateColorAsState(preset.baseLowerMid, colorSpec, label = "aurora_base_lmid")
+  val baseBottom by animateColorAsState(preset.baseBottom, colorSpec, label = "aurora_base_bot")
+  val lobe1 by animateColorAsState(preset.lobe1, colorSpec, label = "aurora_lobe1")
+  val lobe1Outer by animateColorAsState(preset.lobe1Outer, colorSpec, label = "aurora_lobe1_o")
+  val lobe2 by animateColorAsState(preset.lobe2, colorSpec, label = "aurora_lobe2")
+  val lobe2Outer by animateColorAsState(preset.lobe2Outer, colorSpec, label = "aurora_lobe2_o")
+  val lobe3 by animateColorAsState(preset.lobe3, colorSpec, label = "aurora_lobe3")
+  val lobe3Outer by animateColorAsState(preset.lobe3Outer, colorSpec, label = "aurora_lobe3_o")
+  val lobe4 by animateColorAsState(preset.lobe4, colorSpec, label = "aurora_lobe4")
+  val lobe4Outer by animateColorAsState(preset.lobe4Outer, colorSpec, label = "aurora_lobe4_o")
+
+  // Single frame-clock phase integrator that pauses cleanly when speed is set to 0.0x (Static).
+  var phase by remember { mutableFloatStateOf(0.45f) }
+  val safeSpeed = speed.coerceIn(AuroraPreset.MIN_SPEED, AuroraPreset.MAX_SPEED)
+  LaunchedEffect(safeSpeed) {
+    if (safeSpeed <= 0.01f) return@LaunchedEffect
+    var lastFrame = 0L
+    val radPerSec = (2.0 * kotlin.math.PI / 24.0).toFloat() * safeSpeed
+    while (true) {
+      withFrameNanos { frame ->
+        if (lastFrame == 0L) {
+          lastFrame = frame
+          return@withFrameNanos
+        }
+        val dt = ((frame - lastFrame) / 1_000_000_000f).coerceIn(0f, 0.05f)
+        lastFrame = frame
+        phase = (phase + radPerSec * dt) % (2.0 * kotlin.math.PI).toFloat()
+      }
+    }
+  }
+
+  val safeGlow = glowIntensity.coerceIn(AuroraPreset.MIN_GLOW_INTENSITY, AuroraPreset.MAX_GLOW_INTENSITY)
 
   Canvas(
     modifier =
       modifier
         .fillMaxSize()
-        .background(Color(0xFF040814))
+        .background(baseBottom)
         .semantics { contentDescription = "Deep aurora mesh wallpaper" },
   ) {
     val w = size.width
     val h = size.height
     val maxDim = maxOf(w, h)
 
-    // Seamless midnight navy -> royal indigo base with zero harsh split seams.
     drawRect(
       brush =
         Brush.verticalGradient(
-          colors =
-            listOf(
-              Color(0xFF050B1F),
-              Color(0xFF07102B),
-              Color(0xFF0A0C24),
-              Color(0xFF040713),
-            ),
+          colors = listOf(baseTop, baseUpperMid, baseLowerMid, baseBottom),
         ),
     )
 
-    // Top-left royal blue aurora wash illuminating Origin Island & top widgets.
-    val royalCenter =
+    val center1 =
       Offset(
         x = w * (0.20f + 0.12f * kotlin.math.cos(phase)),
         y = h * (0.16f + 0.08f * kotlin.math.sin(phase * 0.9f)),
@@ -257,19 +375,18 @@ fun AmbientAuroraBackdrop(modifier: Modifier = Modifier) {
         Brush.radialGradient(
           colors =
             listOf(
-              Color(0xFF1A4FC2).copy(alpha = 0.44f),
-              Color(0xFF0F2C73).copy(alpha = 0.22f),
+              lobe1.copy(alpha = (0.44f * safeGlow).coerceIn(0f, 0.88f)),
+              lobe1Outer.copy(alpha = (0.22f * safeGlow).coerceIn(0f, 0.56f)),
               Color.Transparent,
             ),
-          center = royalCenter,
+          center = center1,
           radius = maxDim * 0.68f,
         ),
       radius = maxDim * 0.68f,
-      center = royalCenter,
+      center = center1,
     )
 
-    // Mid-right deep violet nebula glow giving frosted squircle glass icons rich depth.
-    val violetCenter =
+    val center2 =
       Offset(
         x = w * (0.82f + 0.10f * kotlin.math.sin(phase + 1.4f)),
         y = h * (0.38f + 0.10f * kotlin.math.cos(phase * 0.8f)),
@@ -279,19 +396,18 @@ fun AmbientAuroraBackdrop(modifier: Modifier = Modifier) {
         Brush.radialGradient(
           colors =
             listOf(
-              Color(0xFF5B21B6).copy(alpha = 0.46f),
-              Color(0xFF3B157A).copy(alpha = 0.22f),
+              lobe2.copy(alpha = (0.46f * safeGlow).coerceIn(0f, 0.88f)),
+              lobe2Outer.copy(alpha = (0.22f * safeGlow).coerceIn(0f, 0.56f)),
               Color.Transparent,
             ),
-          center = violetCenter,
+          center = center2,
           radius = maxDim * 0.66f,
         ),
       radius = maxDim * 0.66f,
-      center = violetCenter,
+      center = center2,
     )
 
-    // Soft electric cyan accent bloom behind middle-left icon grid.
-    val cyanCenter =
+    val center3 =
       Offset(
         x = w * (0.16f + 0.14f * kotlin.math.sin(phase + 2.6f)),
         y = h * (0.58f + 0.07f * kotlin.math.cos(phase)),
@@ -301,19 +417,18 @@ fun AmbientAuroraBackdrop(modifier: Modifier = Modifier) {
         Brush.radialGradient(
           colors =
             listOf(
-              Color(0xFF06B6D4).copy(alpha = 0.24f),
-              Color(0xFF1D4ED8).copy(alpha = 0.12f),
+              lobe3.copy(alpha = (0.26f * safeGlow).coerceIn(0f, 0.72f)),
+              lobe3Outer.copy(alpha = (0.14f * safeGlow).coerceIn(0f, 0.48f)),
               Color.Transparent,
             ),
-          center = cyanCenter,
+          center = center3,
           radius = maxDim * 0.52f,
         ),
       radius = maxDim * 0.52f,
-      center = cyanCenter,
+      center = center3,
     )
 
-    // Lower luminous indigo/magenta halo cradling the frosted Search pill & Dock.
-    val dockHaloCenter =
+    val center4 =
       Offset(
         x = w * (0.58f + 0.16f * kotlin.math.cos(phase + 3.8f)),
         y = h * (0.86f + 0.05f * kotlin.math.sin(phase * 1.1f)),
@@ -323,27 +438,26 @@ fun AmbientAuroraBackdrop(modifier: Modifier = Modifier) {
         Brush.radialGradient(
           colors =
             listOf(
-              Color(0xFF6D28D9).copy(alpha = 0.34f),
-              Color(0xFF0EA5E9).copy(alpha = 0.16f),
+              lobe4.copy(alpha = (0.34f * safeGlow).coerceIn(0f, 0.78f)),
+              lobe4Outer.copy(alpha = (0.16f * safeGlow).coerceIn(0f, 0.48f)),
               Color.Transparent,
             ),
-          center = dockHaloCenter,
+          center = center4,
           radius = maxDim * 0.56f,
         ),
       radius = maxDim * 0.56f,
-      center = dockHaloCenter,
+      center = center4,
     )
 
-    // Subtle upper specular veil & lower vignette for crisp label legibility.
     drawRect(
       brush =
         Brush.verticalGradient(
           colors =
             listOf(
-              Color(0xFF020612).copy(alpha = 0.18f),
+              Color(0xFF020612).copy(alpha = 0.16f),
               Color.Transparent,
               Color.Transparent,
-              Color(0xFF02050F).copy(alpha = 0.34f),
+              Color(0xFF02050F).copy(alpha = 0.30f),
             ),
         ),
     )

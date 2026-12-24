@@ -227,6 +227,9 @@ data class AppEntry(
 data class LauncherSettings(
   val themeMode: ThemeMode = ThemeMode.DARK,
   val backdropMode: BackdropMode = BackdropMode.AMBIENT_AURORA,
+  val auroraPreset: AuroraPreset = AuroraPreset.MIDNIGHT_AURORA,
+  val auroraSpeed: Float = AuroraPreset.DEFAULT_SPEED,
+  val auroraGlowIntensity: Float = AuroraPreset.DEFAULT_GLOW_INTENSITY,
   val gridPreset: GridPreset = GridPreset.GRID_4X5,
   val iconSizeDp: Float = 54f,
   val iconStyleMode: IconStyleMode = IconStyleMode.LIQUID_GLASS_COLOR,
@@ -559,7 +562,7 @@ data class LauncherUiState(
           seenPackages.add(app.packageName) && (normLabel.isEmpty() || seenLabels.add(normLabel))
         }
       return when (settings.drawerSortMode) {
-        DrawerSortMode.ALPHABETICAL -> deduped
+        DrawerSortMode.ALPHABETICAL -> deduped.sortedBy { it.searchKey }
         DrawerSortMode.MOST_USED -> {
           val counts = settings.appLaunchCounts
           val recentRank = settings.recentPackages.withIndex().associate { it.value to it.index }
