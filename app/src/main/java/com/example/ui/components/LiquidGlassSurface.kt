@@ -1,15 +1,24 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,9 +37,11 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -53,15 +65,18 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.AppEntry
 import com.example.model.IconStyleMode
+import com.example.model.NotificationBadgeStyle
 import com.example.ui.theme.MonoGlass
 import com.example.ui.theme.MonoIconStyle
 import com.example.ui.theme.MonoIconStyleLock
@@ -96,48 +111,64 @@ fun LiquidGlassSurface(
         .clip(shape)
         .background(fillColor)
         .background(glass.innerSheenBrush)
-        .drawWithContent {
-          drawContent()
-          // Razor-thin top specular highlight + subtle bottom glass bevel simulating 3D refraction.
+        .drawWithCache {
+          // Cache top specular highlight & bottom bevel brushes per card size for zero-alloc 120Hz scroll/paging.
           val insetX = (size.width * 0.12f).coerceAtMost(28.dp.toPx())
-          if (size.width > insetX * 2f) {
-            val topY = 0.85.dp.toPx()
-            drawLine(
-              brush =
-                Brush.horizontalGradient(
-                  colors =
-                    listOf(
-                      Color.Transparent,
-                      Color.White.copy(alpha = if (glass.isDark) 0.52f else 0.78f),
-                      Color.White.copy(alpha = if (glass.isDark) 0.72f else 0.92f),
-                      Color.White.copy(alpha = if (glass.isDark) 0.52f else 0.78f),
-                      Color.Transparent,
-                    ),
-                  startX = insetX,
-                  endX = size.width - insetX,
-                ),
-              start = Offset(insetX, topY),
-              end = Offset(size.width - insetX, topY),
-              strokeWidth = 1.1.dp.toPx(),
-            )
-            if (glass.isDark) {
-              val bottomY = size.height - 0.85.dp.toPx()
-              drawLine(
-                brush =
-                  Brush.horizontalGradient(
-                    colors =
-                      listOf(
-                        Color.Transparent,
-                        glass.accentCyan.copy(alpha = 0.24f),
-                        glass.accentViolet.copy(alpha = 0.24f),
-                        Color.Transparent,
-                      ),
-                    startX = insetX,
-                    endX = size.width - insetX,
+          val hasHighlight = size.width > insetX * 2f
+          val topY = 0.85.dp.toPx()
+          val bottomY = size.height - 0.85.dp.toPx()
+          val topStrokePx = 1.dp.toPx()
+          val bottomStrokePx = 0.9.dp.toPx()
+          val specFactor = (glass.specularHighlightOpacity / 0.75f).coerceIn(0f, 1.35f)
+          val topBrush =
+            if (hasHighlight && specFactor > 0.01f) {
+              Brush.horizontalGradient(
+                colors =
+                  listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = ((if (glass.isDark) 0.34f else 0.78f) * specFactor).coerceIn(0f, 0.92f)),
+                    Color.White.copy(alpha = ((if (glass.isDark) 0.50f else 0.92f) * specFactor).coerceIn(0f, 0.98f)),
+                    Color.White.copy(alpha = ((if (glass.isDark) 0.34f else 0.78f) * specFactor).coerceIn(0f, 0.92f)),
+                    Color.Transparent,
                   ),
+                startX = insetX,
+                endX = size.width - insetX,
+              )
+            } else {
+              null
+            }
+          val bottomBrush =
+            if (hasHighlight && glass.isDark && specFactor > 0.01f) {
+              Brush.horizontalGradient(
+                colors =
+                  listOf(
+                    Color.Transparent,
+                    glass.accentCyan.copy(alpha = (0.24f * specFactor).coerceIn(0f, 0.52f)),
+                    glass.accentViolet.copy(alpha = (0.24f * specFactor).coerceIn(0f, 0.52f)),
+                    Color.Transparent,
+                  ),
+                startX = insetX,
+                endX = size.width - insetX,
+              )
+            } else {
+              null
+            }
+          onDrawWithContent {
+            drawContent()
+            if (topBrush != null) {
+              drawLine(
+                brush = topBrush,
+                start = Offset(insetX, topY),
+                end = Offset(size.width - insetX, topY),
+                strokeWidth = topStrokePx,
+              )
+            }
+            if (bottomBrush != null) {
+              drawLine(
+                brush = bottomBrush,
                 start = Offset(insetX, bottomY),
                 end = Offset(size.width - insetX, bottomY),
-                strokeWidth = 0.9.dp.toPx(),
+                strokeWidth = bottomStrokePx,
               )
             }
           }
@@ -148,42 +179,173 @@ fun LiquidGlassSurface(
 }
 
 /**
- * Subtle ambient aurora wallpaper drawn only when the user enables "Ambient Aurora" backdrop mode
- * (leaving the real Android system wallpaper fully transparent by default).
+ * Smooth, deep aurora mesh gradient wallpaper rendered on the GPU via `Canvas` (rich dark navy,
+ * royal blue, deep violet, and soft glowing cyan/indigo highlights) with gentle ambient drift so
+ * every frosted glass card, Origin Island, Search pill, and Dock stays crisp and legible.
  */
 @Composable
 fun AmbientAuroraBackdrop(modifier: Modifier = Modifier) {
   val glass = MonoGlass
-  val imageRes = if (glass.isDark) R.drawable.img_aurora_dark_1797954941718 else R.drawable.img_aurora_light_clean_1797954964169
-  Box(modifier = modifier.fillMaxSize()) {
-    Image(
-      painter = painterResource(id = imageRes),
-      contentDescription = stringResource(R.string.cd_aurora_backdrop),
-      contentScale = ContentScale.Crop,
-      modifier = Modifier.fillMaxSize(),
-    )
-    // Gentle atmospheric scrim for crisp contrast on clock numerals and frosted borders.
-    Box(
-      modifier =
-        Modifier.fillMaxSize()
-          .background(
-            Brush.verticalGradient(
-              colors =
-                if (glass.isDark) {
-                  listOf(
-                    Color(0xFF050811).copy(alpha = 0.24f),
-                    Color.Transparent,
-                    Color(0xFF050811).copy(alpha = 0.34f),
-                  )
-                } else {
+  if (!glass.isDark) {
+    Box(modifier = modifier.fillMaxSize()) {
+      Image(
+        painter = painterResource(id = R.drawable.img_aurora_light_clean_1797954964169),
+        contentDescription = stringResource(R.string.cd_aurora_backdrop),
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+      )
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(
+              Brush.verticalGradient(
+                colors =
                   listOf(
                     Color.White.copy(alpha = 0.16f),
                     Color.Transparent,
                     Color(0xFFDCE7F7).copy(alpha = 0.22f),
-                  )
-                },
+                  ),
+              ),
             ),
-          ),
+      )
+    }
+    return
+  }
+
+  val infinite = rememberInfiniteTransition(label = "home_aurora_mesh")
+  val phase by
+    infinite.animateFloat(
+      initialValue = 0f,
+      targetValue = (2.0 * kotlin.math.PI).toFloat(),
+      animationSpec = infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Restart),
+      label = "home_aurora_phase",
+    )
+
+  Canvas(
+    modifier =
+      modifier
+        .fillMaxSize()
+        .background(Color(0xFF040814))
+        .semantics { contentDescription = "Deep aurora mesh wallpaper" },
+  ) {
+    val w = size.width
+    val h = size.height
+    val maxDim = maxOf(w, h)
+
+    // Seamless midnight navy -> royal indigo base with zero harsh split seams.
+    drawRect(
+      brush =
+        Brush.verticalGradient(
+          colors =
+            listOf(
+              Color(0xFF050B1F),
+              Color(0xFF07102B),
+              Color(0xFF0A0C24),
+              Color(0xFF040713),
+            ),
+        ),
+    )
+
+    // Top-left royal blue aurora wash illuminating Origin Island & top widgets.
+    val royalCenter =
+      Offset(
+        x = w * (0.20f + 0.12f * kotlin.math.cos(phase)),
+        y = h * (0.16f + 0.08f * kotlin.math.sin(phase * 0.9f)),
+      )
+    drawCircle(
+      brush =
+        Brush.radialGradient(
+          colors =
+            listOf(
+              Color(0xFF1A4FC2).copy(alpha = 0.44f),
+              Color(0xFF0F2C73).copy(alpha = 0.22f),
+              Color.Transparent,
+            ),
+          center = royalCenter,
+          radius = maxDim * 0.68f,
+        ),
+      radius = maxDim * 0.68f,
+      center = royalCenter,
+    )
+
+    // Mid-right deep violet nebula glow giving frosted squircle glass icons rich depth.
+    val violetCenter =
+      Offset(
+        x = w * (0.82f + 0.10f * kotlin.math.sin(phase + 1.4f)),
+        y = h * (0.38f + 0.10f * kotlin.math.cos(phase * 0.8f)),
+      )
+    drawCircle(
+      brush =
+        Brush.radialGradient(
+          colors =
+            listOf(
+              Color(0xFF5B21B6).copy(alpha = 0.46f),
+              Color(0xFF3B157A).copy(alpha = 0.22f),
+              Color.Transparent,
+            ),
+          center = violetCenter,
+          radius = maxDim * 0.66f,
+        ),
+      radius = maxDim * 0.66f,
+      center = violetCenter,
+    )
+
+    // Soft electric cyan accent bloom behind middle-left icon grid.
+    val cyanCenter =
+      Offset(
+        x = w * (0.16f + 0.14f * kotlin.math.sin(phase + 2.6f)),
+        y = h * (0.58f + 0.07f * kotlin.math.cos(phase)),
+      )
+    drawCircle(
+      brush =
+        Brush.radialGradient(
+          colors =
+            listOf(
+              Color(0xFF06B6D4).copy(alpha = 0.24f),
+              Color(0xFF1D4ED8).copy(alpha = 0.12f),
+              Color.Transparent,
+            ),
+          center = cyanCenter,
+          radius = maxDim * 0.52f,
+        ),
+      radius = maxDim * 0.52f,
+      center = cyanCenter,
+    )
+
+    // Lower luminous indigo/magenta halo cradling the frosted Search pill & Dock.
+    val dockHaloCenter =
+      Offset(
+        x = w * (0.58f + 0.16f * kotlin.math.cos(phase + 3.8f)),
+        y = h * (0.86f + 0.05f * kotlin.math.sin(phase * 1.1f)),
+      )
+    drawCircle(
+      brush =
+        Brush.radialGradient(
+          colors =
+            listOf(
+              Color(0xFF6D28D9).copy(alpha = 0.34f),
+              Color(0xFF0EA5E9).copy(alpha = 0.16f),
+              Color.Transparent,
+            ),
+          center = dockHaloCenter,
+          radius = maxDim * 0.56f,
+        ),
+      radius = maxDim * 0.56f,
+      center = dockHaloCenter,
+    )
+
+    // Subtle upper specular veil & lower vignette for crisp label legibility.
+    drawRect(
+      brush =
+        Brush.verticalGradient(
+          colors =
+            listOf(
+              Color(0xFF020612).copy(alpha = 0.18f),
+              Color.Transparent,
+              Color.Transparent,
+              Color(0xFF02050F).copy(alpha = 0.34f),
+            ),
+        ),
     )
   }
 }
@@ -241,6 +403,7 @@ fun StyledAppIconBadge(
   iconStyleMode: IconStyleMode = MonoIconStyle,
   iconStyleLock: Boolean = MonoIconStyleLock,
   elevatedShadow: Boolean = true,
+  liquidTouchState: LiquidTouchGlassState? = null,
 ) {
   val glass = MonoGlass
   val iconShape =
@@ -316,7 +479,6 @@ fun StyledAppIconBadge(
     modifier =
       modifier
         .size(size)
-        .graphicsLayer {}
         .shadow(
           elevation = if (elevatedShadow) 10.dp else 3.dp,
           shape = iconShape,
@@ -331,29 +493,50 @@ fun StyledAppIconBadge(
         )
         .clip(iconShape)
         .background(shellFill)
-        .drawWithContent {
-          drawContent()
-          // Razor-sharp top-edge glossy specular rim simulating curved 3D Liquid Glass.
+        .drawWithCache {
+          // Cache top-edge glossy specular rim brush & stroke geometry per icon size for zero-alloc 120Hz scroll.
           val insetX = widthInsetForRim(this.size.width)
-          if (this.size.width > insetX * 2f) {
-            val topY = 0.9.dp.toPx()
-            drawLine(
-              brush =
-                Brush.horizontalGradient(
-                  listOf(
-                    Color.Transparent,
-                    Color.White.copy(alpha = 0.68f),
-                    Color.White.copy(alpha = 0.90f),
-                    Color.White.copy(alpha = 0.68f),
-                    Color.Transparent,
-                  ),
-                  startX = insetX,
-                  endX = this.size.width - insetX,
+          val hasRim = this.size.width > insetX * 2f
+          val topY = 0.9.dp.toPx()
+          val strokePx = if (size < 30.dp) 0.65.dp.toPx() else 1.15.dp.toPx()
+          val specFactor = (glass.specularHighlightOpacity / 0.75f).coerceIn(0f, 1.35f)
+          val rimGradient =
+            if (hasRim && specFactor > 0.01f) {
+              Brush.horizontalGradient(
+                listOf(
+                  Color.Transparent,
+                  Color.White.copy(alpha = (0.68f * specFactor).coerceIn(0f, 0.94f)),
+                  Color.White.copy(alpha = (0.90f * specFactor).coerceIn(0f, 1.0f)),
+                  Color.White.copy(alpha = (0.68f * specFactor).coerceIn(0f, 0.94f)),
+                  Color.Transparent,
                 ),
-              start = Offset(insetX, topY),
-              end = Offset(this.size.width - insetX, topY),
-              strokeWidth = if (size < 30.dp) 0.65.dp.toPx() else 1.15.dp.toPx(),
+                startX = insetX,
+                endX = this.size.width - insetX,
+              )
+            } else {
+              null
+            }
+          onDrawWithContent {
+            drawContent()
+            if (rimGradient != null) {
+              drawLine(
+                brush = rimGradient,
+                start = Offset(insetX, topY),
+                end = Offset(this.size.width - insetX, topY),
+                strokeWidth = strokePx,
+              )
+            }
+          }
+        }
+        .let { base ->
+          if (liquidTouchState != null) {
+            base.liquidTouchGlassOverlay(
+              state = liquidTouchState,
+              glass = glass,
+              shape = iconShape,
             )
+          } else {
+            base
           }
         }
         .border(width = borderWidth, brush = rimBrush, shape = iconShape),
@@ -364,12 +547,13 @@ fun StyledAppIconBadge(
       IosSystemIconArtwork(
         kind = systemIconKind,
         modifier =
-          Modifier.fillMaxSize()
-            .graphicsLayer {
-              if (iconStyleMode == IconStyleMode.FROSTED_DARK_MONO) {
-                alpha = 0.92f
-              }
-            },
+          Modifier.fillMaxSize().let { base ->
+            if (iconStyleMode == IconStyleMode.FROSTED_DARK_MONO) {
+              base.graphicsLayer { alpha = 0.92f }
+            } else {
+              base
+            }
+          },
       )
     } else {
       // Universal 3D Liquid Glass wrapper for third-party apps (full-bleed squircle, zero borders).
@@ -378,6 +562,8 @@ fun StyledAppIconBadge(
       val imgInset =
         if (iconStyleMode == IconStyleMode.FROSTED_DARK_MONO) (size * 0.08f).coerceAtLeast(1.5.dp)
         else 0.dp
+      val bleed = if (imgInset > 0.dp) 1f else 1.04f
+      val imgAlpha = if (iconStyleMode == IconStyleMode.FROSTED_DARK_MONO) 0.94f else 1f
 
       Image(
         bitmap = icon,
@@ -388,23 +574,28 @@ fun StyledAppIconBadge(
           Modifier.fillMaxSize()
             .padding(imgInset)
             .clip(if (imgInset > 0.dp) DefaultIosSquircleShape else iconShape)
-            .graphicsLayer {
-              // Subtle optical crop prevents any microscopic outer OEM edge seam from showing.
-              val bleed = if (imgInset > 0.dp) 1f else 1.04f
-              scaleX = bleed
-              scaleY = bleed
-              alpha = if (iconStyleMode == IconStyleMode.FROSTED_DARK_MONO) 0.94f else 1f
+            .let { base ->
+              if (bleed != 1f || imgAlpha != 1f) {
+                base.graphicsLayer {
+                  scaleX = bleed
+                  scaleY = bleed
+                  alpha = imgAlpha
+                }
+              } else {
+                base
+              }
             },
       )
     }
 
-    // Crisp 3D glossy top specular sheen & subtle lower bevel shading.
+    // Crisp 3D glossy top specular sheen & subtle lower bevel shading scaled by user preference.
+    val iconSpecFactor = (glass.specularHighlightOpacity / 0.75f).coerceIn(0f, 1.35f)
     val topSheenAlpha =
-      when (iconStyleMode) {
+      (when (iconStyleMode) {
         IconStyleMode.LIQUID_GLASS_COLOR -> 0.28f
         IconStyleMode.FROSTED_DARK_MONO -> 0.18f
         IconStyleMode.SYSTEM_ADAPTIVE -> 0.14f
-      }
+      } * iconSpecFactor).coerceIn(0f, 0.56f)
     val bottomShadowAlpha =
       when (iconStyleMode) {
         IconStyleMode.LIQUID_GLASS_COLOR -> 0.12f
@@ -445,6 +636,7 @@ fun LauncherAppIconTile(
   modifier: Modifier = Modifier,
   inDock: Boolean = false,
   enableLongClick: Boolean = true,
+  enableLiquidTouch: Boolean = false,
   labelColor: Color = Color.Unspecified,
   onBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
@@ -452,27 +644,59 @@ fun LauncherAppIconTile(
   val haptics = LocalHapticFeedback.current
   val interactionSource = remember { MutableInteractionSource() }
   val isPressed by interactionSource.collectIsPressedAsState()
+  val isHovered by interactionSource.collectIsHoveredAsState()
+  val liquidTouchState = if (enableLiquidTouch) rememberLiquidTouchGlassState() else null
 
-  val scale by
+  // Read State<Float> exclusively inside graphicsLayer so spring ticks never recompose the badge or label.
+  val scaleState =
     animateFloatAsState(
-      targetValue = if (isPressed) 0.88f else 1.0f,
-      animationSpec = MonoMotion.MicroSpring,
-      label = "app_icon_press_scale",
+      targetValue =
+        when {
+          isPressed -> 0.86f
+          isHovered -> 1.07f
+          else -> 1.0f
+        },
+      animationSpec = if (isPressed || !isHovered) MonoMotion.IconPressSpring else MonoMotion.IconHoverSpring,
+      label = "app_icon_touch_scale",
     )
+  val liftDpState =
+    animateFloatAsState(
+      targetValue =
+        when {
+          isPressed -> 1.5f
+          isHovered -> -2.5f
+          else -> 0f
+        },
+      animationSpec = if (isPressed || !isHovered) MonoMotion.IconPressSpring else MonoMotion.IconHoverSpring,
+      label = "app_icon_touch_lift",
+    )
+  val alphaState =
+    animateFloatAsState(
+      targetValue = if (isPressed) 0.94f else 1.0f,
+      animationSpec = MonoMotion.IconPressSpring,
+      label = "app_icon_touch_alpha",
+    )
+
+  val clickIndication =
+    if (enableLiquidTouch) null
+    else ripple(bounded = false, color = glass.accentCyan.copy(alpha = 0.28f))
 
   Column(
     modifier =
       modifier
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = scaleState.value
+          scaleX = s
+          scaleY = s
+          translationY = liftDpState.value * density
+          alpha = alphaState.value
         }
-        .clip(RoundedCornerShape(18.dp))
+        .hoverable(interactionSource)
         .let { base ->
           if (enableLongClick) {
             base.combinedClickable(
               interactionSource = interactionSource,
-              indication = ripple(bounded = true, color = glass.accentCyan.copy(alpha = 0.35f)),
+              indication = clickIndication,
               onClick = onClick,
               onLongClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -482,7 +706,7 @@ fun LauncherAppIconTile(
           } else {
             base.clickable(
               interactionSource = interactionSource,
-              indication = ripple(bounded = true, color = glass.accentCyan.copy(alpha = 0.35f)),
+              indication = clickIndication,
               onClick = onClick,
             )
           }
@@ -492,17 +716,45 @@ fun LauncherAppIconTile(
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.Center,
   ) {
-    StyledAppIconBadge(
-      icon = app.icon,
-      size = iconSize,
-      packageName = app.packageName,
-      label = app.label,
-      elevatedShadow = true,
+    val notifCounts = LocalNotificationCounts.current
+    val badgeConfig = LocalNotificationBadgeConfig.current
+    val badgeCount = notifCounts[app.packageName] ?: 0
+    Box(
       modifier =
         Modifier.onGloballyPositioned { coords ->
           onBoundsChanged?.invoke(coords.boundsInRoot())
-        },
-    )
+        }
+          .let { base ->
+            if (liquidTouchState != null) {
+              base
+                .liquidTouchPointerObserver(liquidTouchState)
+                .liquidTouchTiltTransform(
+                  state = liquidTouchState,
+                  scale = { 1f },
+                  translationYDp = { 0f },
+                )
+                .liquidTouchOuterGlow(
+                  state = liquidTouchState,
+                  glass = glass,
+                )
+            } else {
+              base
+            }
+          },
+    ) {
+      StyledAppIconBadge(
+        icon = app.icon,
+        size = iconSize,
+        packageName = app.packageName,
+        label = app.label,
+        elevatedShadow = true,
+        liquidTouchState = liquidTouchState,
+      )
+      AnimatedNotificationBadge(
+        count = badgeCount,
+        config = badgeConfig,
+      )
+    }
 
     if (showLabel) {
       Spacer(modifier = Modifier.height(6.dp))
@@ -517,3 +769,6 @@ fun LauncherAppIconTile(
     }
   }
 }
+
+val LocalNotificationCounts = staticCompositionLocalOf<Map<String, Int>> { emptyMap() }
+val LocalNotificationBadgeStyle = staticCompositionLocalOf { NotificationBadgeStyle.COUNT }

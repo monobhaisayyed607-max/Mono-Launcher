@@ -21,7 +21,7 @@ enum class BackdropMode(val key: String) {
 
   companion object {
     fun fromKey(key: String?): BackdropMode =
-      entries.firstOrNull { it.key == key } ?: SYSTEM_WALLPAPER
+      entries.firstOrNull { it.key == key } ?: AMBIENT_AURORA
   }
 }
 
@@ -100,6 +100,37 @@ enum class WeatherConditionKind {
   STORM,
   SNOW,
   FOG,
+}
+
+/** Sort order applied to the Smart App Drawer app grid. */
+enum class DrawerSortMode(val key: String) {
+  ALPHABETICAL("az"),
+  MOST_USED("most_used");
+
+  companion object {
+    fun fromKey(key: String?): DrawerSortMode =
+      entries.firstOrNull { it.key == key } ?: ALPHABETICAL
+  }
+}
+
+/** Configurable actions triggered by Home screen double-tap or swipe-up gestures. */
+enum class GestureAction(val key: String, val requiresSystemService: Boolean = false) {
+  NONE("none"),
+  OPEN_APP_DRAWER("open_drawer"),
+  OPEN_SEARCH("open_search"),
+  EXPAND_NOTIFICATIONS("expand_notifications", requiresSystemService = true),
+  LOCK_SCREEN("lock_screen", requiresSystemService = true),
+  OPEN_SETTINGS("open_settings"),
+  OPEN_CONTROL_SHEET("open_controls"),
+  OPEN_RECENTS("open_recents", requiresSystemService = true);
+
+  companion object {
+    val DEFAULT_DOUBLE_TAP = LOCK_SCREEN
+    val DEFAULT_SWIPE_UP = OPEN_APP_DRAWER
+
+    fun fromKey(key: String?, default: GestureAction): GestureAction =
+      entries.firstOrNull { it.key == key } ?: default
+  }
 }
 
 /** Well-known companion apps shown in Launcher Settings > About & More Apps. */
@@ -195,15 +226,18 @@ data class AppEntry(
 @Immutable
 data class LauncherSettings(
   val themeMode: ThemeMode = ThemeMode.DARK,
-  val backdropMode: BackdropMode = BackdropMode.SYSTEM_WALLPAPER,
+  val backdropMode: BackdropMode = BackdropMode.AMBIENT_AURORA,
   val gridPreset: GridPreset = GridPreset.GRID_4X5,
   val iconSizeDp: Float = 54f,
   val iconStyleMode: IconStyleMode = IconStyleMode.LIQUID_GLASS_COLOR,
   val iconStyleLock: Boolean = true,
   val glassOpacity: Float = 0.24f,
-  val blurIntensity: Float = 0.65f,
+  val blurIntensity: Float = 0.75f,
+  val backdropOpacity: Float = 0.80f,
+  val specularHighlightOpacity: Float = 0.75f,
   val dockPackages: List<String> = emptyList(),
   val dockInitialized: Boolean = false,
+  val homePagesInitialized: Boolean = false,
   val pinnedPackages: List<String> = emptyList(),
   val editablePages: List<EditableHomePage> = emptyList(),
   val recentPackages: List<String> = emptyList(),
@@ -220,7 +254,33 @@ data class LauncherSettings(
   val heroWidgetOrder: List<HomeWidgetKind> = HomeWidgetKind.DEFAULT_ORDER,
   val folders: List<HomeFolder> = emptyList(),
   val collagePhotoFiles: List<String> = emptyList(),
-)
+  val doubleTapAction: GestureAction = GestureAction.DEFAULT_DOUBLE_TAP,
+  val swipeUpAction: GestureAction = GestureAction.DEFAULT_SWIPE_UP,
+  val drawerSortMode: DrawerSortMode = DrawerSortMode.ALPHABETICAL,
+  val appLaunchCounts: Map<String, Int> = emptyMap(),
+  val todayStack: List<TodayStackEntry> = TodayStackEntry.DEFAULT_STACK,
+  val placedBuiltInWidgets: List<PlacedBuiltInWidget> = emptyList(),
+  val placedAppWidgets: List<PlacedAppWidget> = emptyList(),
+  val notificationBadgeStyle: NotificationBadgeStyle = NotificationBadgeStyle.COUNT,
+  val notificationBadgeColor: NotificationBadgeColor = NotificationBadgeColor.CRIMSON,
+  val notificationBadgeSize: NotificationBadgeSize = NotificationBadgeSize.MEDIUM,
+  val notificationBadgePosition: NotificationBadgePosition = NotificationBadgePosition.TOP_END,
+  val originQuickActions: List<OriginQuickActionEntry> = OriginQuickActionEntry.DEFAULT_LIST,
+  val quickNotes: List<QuickNoteItem> = listOf(QuickNoteItem.createDefault()),
+  val activeQuickNoteId: String = "",
+  val hasCompletedMonoOs7Setup: Boolean = false,
+  val monoOs7Language: String = "English",
+  val monoOs7Region: String = "India",
+) {
+  val notificationBadgeConfig: NotificationBadgeConfig
+    get() =
+      NotificationBadgeConfig(
+        style = notificationBadgeStyle,
+        color = notificationBadgeColor,
+        size = notificationBadgeSize,
+        position = notificationBadgePosition,
+      )
+}
 
 /** Live weather snapshot loaded from Open-Meteo (cached locally for instant offline display). */
 @Immutable
@@ -277,6 +337,7 @@ data class SystemStatus(
   val batteryPercent: Int = 100,
   val isCharging: Boolean = false,
   val isDefaultLauncher: Boolean = false,
+  val isGestureServiceEnabled: Boolean = false,
 )
 
 /** Live state powering the floating Origin Island top-center capsule hub. */
@@ -348,13 +409,39 @@ data class LauncherUiState(
   val contextMenu: ContextMenuRequest? = null,
   val homeQuickAction: HomeQuickActionRequest? = null,
   val expandedFolderId: String? = null,
+  val expandedLibraryCategoryName: String? = null,
   val folderPickerApp: AppEntry? = null,
   val collageBitmaps: Map<String, ImageBitmap> = emptyMap(),
   val appLibraryCategories: List<AppLibraryCategory> = emptyList(),
   val toast: LauncherToast? = null,
   val requestedHomePage: Int? = null,
   val appVersionName: String = "1.0",
+  val externalWidgetGroups: List<ExternalWidgetAppGroup> = emptyList(),
+  val isLoadingExternalWidgets: Boolean = false,
+  val notificationCounts: Map<String, Int> = emptyMap(),
+  val activeMedia: ActiveMediaState = ActiveMediaState(),
+  val upcomingEvents: List<CalendarEventItem> = emptyList(),
+  val bluetoothAccessories: List<BluetoothAccessoryItem> = emptyList(),
+  val hasCalendarPermission: Boolean = false,
+  val hasBluetoothPermission: Boolean = false,
+  val isNotificationAccessEnabled: Boolean = false,
+  val quickActionState: QuickActionSystemState = QuickActionSystemState(),
+  val quickNotesSyncState: QuickNoteSyncState = QuickNoteSyncState.IDLE,
+  val clearedQuickNoteBackup: ClearedQuickNoteBackup? = null,
+  val isQuickNotesEditorOpen: Boolean = false,
+  val pendingMonoAiFallbackQuery: String? = null,
+  val hasLoadedSettings: Boolean = false,
+  val isMonoOs7SetupVisible: Boolean = false,
+  val isMonoOs7SetupReplay: Boolean = false,
 ) {
+  val quickNotesState: QuickNotesUiState
+    get() =
+      QuickNotesUiState(
+        notes = settings.quickNotes,
+        activeNoteId = settings.activeQuickNoteId,
+        syncState = quickNotesSyncState,
+        clearedBackup = clearedQuickNoteBackup,
+      )
   val appsByPackage: Map<String, AppEntry>
     get() = allApps.associateBy { it.packageName }
 
@@ -364,7 +451,21 @@ data class LauncherUiState(
   val dockApps: List<AppEntry>
     get() {
       val map = appsByPackage
-      return settings.dockPackages.mapNotNull { map[it] }.take(MonoCompanionApps.MAX_DOCK_ITEMS)
+      val resolved = settings.dockPackages.mapNotNull { map[it] }.distinctBy { it.packageName }
+      if (resolved.isNotEmpty()) return resolved.take(MonoCompanionApps.MAX_DOCK_ITEMS)
+      if (allApps.isEmpty()) return emptyList()
+      val preferredKeywords = listOf("phone", "dialer", "messages", "camera", "whatsapp", "chrome", "browser", "settings")
+      val picked = LinkedHashMap<String, AppEntry>()
+      for (kw in preferredKeywords) {
+        if (picked.size >= MonoCompanionApps.MAX_DOCK_ITEMS) break
+        allApps.firstOrNull { it.searchKey == kw || it.searchKey.startsWith(kw) }
+          ?.let { picked.putIfAbsent(it.packageName, it) }
+      }
+      for (app in allApps) {
+        if (picked.size >= MonoCompanionApps.MAX_DOCK_ITEMS) break
+        picked.putIfAbsent(app.packageName, app)
+      }
+      return picked.values.take(MonoCompanionApps.MAX_DOCK_ITEMS)
     }
 
   val recentApps: List<AppEntry>
@@ -447,7 +548,27 @@ data class LauncherUiState(
   val filteredDrawerApps: List<AppEntry>
     get() {
       val trimmed = searchQuery.trim().lowercase()
-      if (trimmed.isEmpty()) return allApps
-      return allApps.filter { it.searchKey.contains(trimmed) || it.packageName.contains(trimmed) }
+      val base =
+        if (trimmed.isEmpty()) allApps
+        else allApps.filter { it.searchKey.contains(trimmed) || it.packageName.contains(trimmed) }
+      val seenPackages = HashSet<String>()
+      val seenLabels = HashSet<String>()
+      val deduped =
+        base.filter { app ->
+          val normLabel = app.label.replace(Regex("\\s+"), " ").trim().lowercase()
+          seenPackages.add(app.packageName) && (normLabel.isEmpty() || seenLabels.add(normLabel))
+        }
+      return when (settings.drawerSortMode) {
+        DrawerSortMode.ALPHABETICAL -> deduped
+        DrawerSortMode.MOST_USED -> {
+          val counts = settings.appLaunchCounts
+          val recentRank = settings.recentPackages.withIndex().associate { it.value to it.index }
+          deduped.sortedWith(
+            compareByDescending<AppEntry> { counts[it.packageName] ?: 0 }
+              .thenBy { recentRank[it.packageName] ?: Int.MAX_VALUE }
+              .thenBy { it.searchKey },
+          )
+        }
+      }
     }
 }

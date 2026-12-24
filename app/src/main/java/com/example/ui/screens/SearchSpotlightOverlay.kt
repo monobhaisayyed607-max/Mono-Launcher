@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.TipsAndUpdates
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
@@ -63,6 +64,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,10 +94,13 @@ import androidx.compose.ui.util.lerp
 import com.example.R
 import com.example.model.AppEntry
 import com.example.model.LauncherUiState
+import com.example.ui.components.AppHighlightsGlassCard
 import com.example.ui.components.IosSystemIconKind
 import com.example.ui.components.IosSystemIconMapper
 import com.example.ui.components.LauncherAppIconTile
 import com.example.ui.components.LiquidGlassSurface
+import com.example.ui.components.MonoAiAskCard
+import com.example.ui.components.MonoAiFallbackBanner
 import com.example.ui.components.MonoMotion
 import com.example.ui.theme.MonoGlass
 
@@ -120,6 +126,8 @@ fun SearchSpotlightOverlay(
   uiState: LauncherUiState,
   onQueryChange: (String) -> Unit,
   onVoiceSearchClick: () -> Unit,
+  onAskMonoAi: (String) -> Unit,
+  onDismissMonoAiFallback: () -> Unit,
   onWebSearch: (String) -> Unit,
   onLaunchApp: (AppEntry, Rect) -> Unit,
   onLongPressApp: (AppEntry, String) -> Unit,
@@ -146,6 +154,25 @@ fun SearchSpotlightOverlay(
   val matchingApps = remember(uiState.filteredDrawerApps, trimmedQuery) {
     if (trimmedQuery.isEmpty()) emptyList() else uiState.filteredDrawerApps.take(8)
   }
+  val hotApps =
+    remember(uiState.allApps, uiState.settings.appLaunchCounts, uiState.recentApps) {
+      val counts = uiState.settings.appLaunchCounts
+      val recentRank = uiState.settings.recentPackages.withIndex().associate { it.value to it.index }
+      uiState.allApps
+        .sortedWith(
+          compareByDescending<AppEntry> { counts[it.packageName] ?: 0 }
+            .thenBy { recentRank[it.packageName] ?: Int.MAX_VALUE }
+            .thenBy { it.searchKey },
+        )
+        .take(8)
+    }
+  val gameApps =
+    remember(uiState.appLibraryCategories) {
+      uiState.appLibraryCategories
+        .firstOrNull { it.name.equals("Games", ignoreCase = true) }
+        ?.apps
+        .orEmpty()
+    }
 
   // Prioritize Settings, Phone, Photos, Camera for the top 4 full-color 3D iOS squircle row.
   val suggestedTopFour =
@@ -180,7 +207,12 @@ fun SearchSpotlightOverlay(
   // Rise keyboard smoothly in sync when opening starts or settles open; hide immediately otherwise.
   LaunchedEffect(isOpening, isSettledOpen) {
     if (isOpening || isSettledOpen) {
-      runCatching { focusRequester.requestFocus() }
+      withFrameNanos { }
+      val focused = runCatching { focusRequester.requestFocus() }.isSuccess
+      if (!focused) {
+        withFrameNanos { }
+        runCatching { focusRequester.requestFocus() }
+      }
       keyboardController?.show()
     } else {
       dismissKeyboardNow()
@@ -193,7 +225,7 @@ fun SearchSpotlightOverlay(
       modifier
         .fillMaxSize()
         .graphicsLayer { alpha = clampedProgress }
-        .background(Color(0xFF04070F).copy(alpha = 0.62f))
+        .background(glass.overlayScrimColor)
         .clickable(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
@@ -203,11 +235,17 @@ fun SearchSpotlightOverlay(
           },
         )
         .pointerInput(Unit) {
+          val velocityTracker = VelocityTracker()
           detectVerticalDragGestures(
-            onDragEnd = { onDismissDragEnd(0f) },
+            onDragStart = { velocityTracker.resetTracking() },
+            onDragEnd = {
+              val vy = velocityTracker.calculateVelocity().y
+              onDismissDragEnd(vy)
+            },
             onDragCancel = { onDismissDragEnd(0f) },
-            onVerticalDrag = { _, dragAmount ->
-              if (dragAmount < -4f) {
+            onVerticalDrag = { change, dragAmount ->
+              velocityTracker.addPosition(change.uptimeMillis, change.position)
+              if (dragAmount < -3f) {
                 dismissKeyboardNow()
               }
               if (dragAmount < 0f || progress < 1f) {
@@ -251,7 +289,7 @@ fun SearchSpotlightOverlay(
           Modifier.fillMaxWidth()
             .height(58.dp)
             .clip(pillShape)
-            .background(Color(0xFF0B1120).copy(alpha = 0.72f))
+            .background(glass.glassElevatedFillColor)
             .background(
               Brush.verticalGradient(
                 0.0f to Color.White.copy(alpha = 0.16f),
@@ -322,7 +360,7 @@ fun SearchSpotlightOverlay(
                       if (first != null) {
                         onLaunchApp(first, Rect.Zero)
                       } else {
-                        onWebSearch(trimmedQuery)
+                        onAskMonoAi(trimmedQuery)
                       }
                     }
                   },
@@ -536,11 +574,46 @@ fun SearchSpotlightOverlay(
                   label = tipsQuery,
                   onClick = {
                     dismissKeyboardNow()
-                    onWebSearch(tipsQuery)
+                    onAskMonoAi(tipsQuery)
                   },
                 )
               }
             }
+
+            // Missing Mono AI Chat fallback banner (toast + web search option).
+            Spacer(modifier = Modifier.height(12.dp))
+            MonoAiFallbackBanner(
+              query = uiState.pendingMonoAiFallbackQuery,
+              onSearchWeb = { query ->
+                dismissKeyboardNow()
+                onWebSearch(query)
+              },
+              onDismiss = onDismissMonoAiFallback,
+            )
+
+            // Mono AI Chat — Ask AI tabbed card (Ask AI | Hot Apps | Mini Games).
+            MonoAiAskCard(
+              hotApps = hotApps,
+              gameApps = gameApps,
+              onAskPrompt = { prompt ->
+                dismissKeyboardNow()
+                onAskMonoAi(prompt)
+              },
+              onLaunchApp = { app, bounds ->
+                dismissKeyboardNow()
+                onLaunchApp(app, bounds)
+              },
+              onLongPressApp = onLongPressApp,
+              onOpenAllApps = {
+                dismissKeyboardNow()
+                onOpenAllApps()
+              },
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Expandable "App highlights" (Generated by AI) card directly below Ask AI.
+            AppHighlightsGlassCard()
           } else {
             // Live matching apps while typing.
             if (matchingApps.isNotEmpty()) {
@@ -575,7 +648,7 @@ fun SearchSpotlightOverlay(
               Spacer(modifier = Modifier.height(14.dp))
             }
 
-            // Highlighted "Ask or search" web shortcut card.
+            // Highlighted "Ask or search" Mono AI Chat handoff row.
             Row(
               modifier =
                 Modifier.fillMaxWidth()
@@ -584,7 +657,7 @@ fun SearchSpotlightOverlay(
                     Brush.linearGradient(
                       listOf(
                         glass.accentCyan.copy(alpha = 0.26f),
-                        glass.accentViolet.copy(alpha = 0.24f),
+                        glass.accentViolet.copy(alpha = 0.26f),
                       ),
                     ),
                   )
@@ -594,7 +667,7 @@ fun SearchSpotlightOverlay(
                     indication = ripple(bounded = true, color = glass.accentCyan.copy(alpha = 0.3f)),
                     onClick = {
                       dismissKeyboardNow()
-                      onWebSearch(trimmedQuery)
+                      onAskMonoAi(trimmedQuery)
                     },
                   )
                   .padding(horizontal = 14.dp, vertical = 14.dp)
@@ -602,20 +675,27 @@ fun SearchSpotlightOverlay(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Icon(
-                imageVector = Icons.Rounded.Language,
+                imageVector = Icons.Rounded.AutoAwesome,
                 contentDescription = null,
                 tint = Color.White,
                 modifier = Modifier.size(20.dp),
               )
               Spacer(modifier = Modifier.width(10.dp))
-              Text(
-                text = stringResource(R.string.spotlight_ask_web_format, trimmedQuery),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-              )
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = stringResource(R.string.spotlight_ask_web_format, trimmedQuery),
+                  style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                  color = Color.White,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = stringResource(R.string.spotlight_ask_mono_ai_subtitle),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = Color.White.copy(alpha = 0.72f),
+                  maxLines = 1,
+                )
+              }
               Icon(
                 imageVector = Icons.Rounded.NorthEast,
                 contentDescription = null,
@@ -623,6 +703,16 @@ fun SearchSpotlightOverlay(
                 modifier = Modifier.size(18.dp),
               )
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            MonoAiFallbackBanner(
+              query = uiState.pendingMonoAiFallbackQuery,
+              onSearchWeb = { query ->
+                dismissKeyboardNow()
+                onWebSearch(query)
+              },
+              onDismiss = onDismissMonoAiFallback,
+            )
           }
 
           Spacer(modifier = Modifier.height(12.dp))

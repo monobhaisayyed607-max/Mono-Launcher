@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,11 +76,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -87,18 +92,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.Palette
 import com.example.R
 import com.example.model.AppEntry
 import com.example.model.BackdropMode
+import com.example.model.GestureAction
 import com.example.model.GridPreset
 import com.example.model.IconStyleMode
 import com.example.model.LauncherUiState
 import com.example.model.MonoCompanionApps
+import com.example.model.NotificationBadgeColor
+import com.example.model.NotificationBadgePosition
+import com.example.model.NotificationBadgeSize
+import com.example.model.NotificationBadgeStyle
+import com.example.model.OriginQuickActionKind
 import com.example.model.ThemeMode
+import com.example.ui.components.BadgesAndLiveDataCard
+import com.example.ui.components.GestureActionPickerDialog
+import com.example.ui.components.GestureSettingsCard
+import com.example.ui.components.GestureSlot
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.MonoMotion
+import com.example.ui.components.OriginQuickActionsSettingsCard
 import com.example.ui.components.StyledAppIconBadge
 import com.example.ui.theme.MonoGlass
 import kotlin.math.roundToInt
@@ -122,12 +142,33 @@ fun SettingsScreen(
   onIconSizeChange: (Float) -> Unit,
   onGlassOpacityChange: (Float) -> Unit,
   onBlurIntensityChange: (Float) -> Unit,
+  onBackdropOpacityChange: (Float) -> Unit,
+  onSpecularHighlightOpacityChange: (Float) -> Unit,
+  onSelectDoubleTapAction: (GestureAction) -> Unit,
+  onSelectSwipeUpAction: (GestureAction) -> Unit,
+  onResetGestureActions: () -> Unit,
+  onOpenAccessibilitySettings: () -> Unit,
+  onSelectNotificationBadgeStyle: (NotificationBadgeStyle) -> Unit,
+  onSelectNotificationBadgeColor: (NotificationBadgeColor) -> Unit,
+  onSelectNotificationBadgeSize: (NotificationBadgeSize) -> Unit,
+  onSelectNotificationBadgePosition: (NotificationBadgePosition) -> Unit,
+  onOpenNotificationAccessSettings: () -> Unit,
+  onRequestCalendarPermission: () -> Unit,
+  onRequestBluetoothPermission: () -> Unit,
+  onPerformOriginQuickAction: (OriginQuickActionKind) -> Unit,
+  onToggleOriginQuickActionVisibility: (OriginQuickActionKind, Boolean) -> Unit,
+  onMoveOriginQuickAction: (Int, Int) -> Unit,
+  onResetOriginQuickActions: () -> Unit,
+  onOpenDndAccessSettings: () -> Unit,
+  onOpenWriteSettingsScreen: () -> Unit,
   onOpenCompanionApp: (packageName: String, displayName: String) -> Unit,
+  onReplayMonoOs7Setup: () -> Unit,
 ) {
   val glass = MonoGlass
   val settings = uiState.settings
   val context = LocalContext.current
   var showUpToDateDialog by remember { mutableStateOf(false) }
+  var activeGesturePicker by remember { mutableStateOf<GestureSlot?>(null) }
 
   AnimatedVisibility(
     visible = visible,
@@ -147,17 +188,14 @@ fun SettingsScreen(
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .background(
-            if (glass.isDark) Color(0xFF090E1A)
-            else Color(0xFFF3F7FE),
-          )
+          .background(glass.overlayScrimColor)
           .background(
             Brush.verticalGradient(
               colors =
                 listOf(
-                  glass.accentCyan.copy(alpha = if (glass.isDark) 0.14f else 0.10f),
+                  glass.accentCyan.copy(alpha = if (glass.isDark) 0.10f else 0.10f),
                   Color.Transparent,
-                  glass.accentViolet.copy(alpha = if (glass.isDark) 0.16f else 0.10f),
+                  glass.accentViolet.copy(alpha = if (glass.isDark) 0.12f else 0.10f),
                 ),
             ),
           )
@@ -227,16 +265,8 @@ fun SettingsScreen(
             )
           }
 
-          // 2. Live Glass Preview card.
-          item(key = "glass_preview_card") {
-            LiveGlassPreviewCard(
-              iconSizeDp = settings.iconSizeDp,
-              glassOpacity = settings.glassOpacity,
-              blurIntensity = settings.blurIntensity,
-            )
-          }
-
-          // 3. Appearance & Glass controls (Dark 3D Liquid Glass permanently locked; Theme Mode selector hidden).
+          // 2. Appearance & Glass controls with compact live preview directly above the sliders.
+          // Dark 3D Liquid Glass is permanently locked; Theme Mode selector stays hidden.
           item(key = "appearance_section") {
             SectionHeader(title = stringResource(R.string.settings_section_appearance))
             Spacer(modifier = Modifier.height(8.dp))
@@ -263,9 +293,32 @@ fun SettingsScreen(
                   color = glass.textMuted,
                 )
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 HorizontalDivider(color = glass.dividerColor, thickness = 0.75.dp)
                 Spacer(modifier = Modifier.height(14.dp))
+
+                // Compact Live Dark 3D Liquid Glass Preview Card directly above the sliders.
+                LiveGlassPreviewCard(
+                  iconSizeDp = settings.iconSizeDp,
+                  blurIntensity = settings.blurIntensity,
+                  backdropOpacity = settings.backdropOpacity,
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Dedicated Live Blur Intensity (0%–100%), Backdrop Opacity (40%–95%), & Specular Highlight Opacity (0%–100%).
+                LiveBlurAndOpacityControls(
+                  blurIntensity = settings.blurIntensity,
+                  backdropOpacity = settings.backdropOpacity,
+                  specularHighlightOpacity = settings.specularHighlightOpacity,
+                  onBlurIntensityChange = onBlurIntensityChange,
+                  onBackdropOpacityChange = onBackdropOpacityChange,
+                  onSpecularHighlightOpacityChange = onSpecularHighlightOpacityChange,
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = glass.dividerColor, thickness = 0.75.dp)
+                Spacer(modifier = Modifier.height(12.dp))
 
                 GlassSliderRow(
                   label = stringResource(R.string.settings_glass_transparency_label),
@@ -274,17 +327,6 @@ fun SettingsScreen(
                   valueRange = 0.10f..0.58f,
                   onValueChange = onGlassOpacityChange,
                   testTag = "settings_transparency_slider",
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                GlassSliderRow(
-                  label = stringResource(R.string.settings_glass_blur_label),
-                  valueText = "${(settings.blurIntensity * 100).roundToInt()}%",
-                  value = settings.blurIntensity,
-                  valueRange = 0.0f..1.0f,
-                  onValueChange = onBlurIntensityChange,
-                  testTag = "settings_blur_slider",
                 )
               }
             }
@@ -346,6 +388,56 @@ fun SettingsScreen(
                 )
               }
             }
+          }
+
+          // 4.2. Gesture Settings (Double Tap & Swipe Up actions).
+          item(key = "gestures_section") {
+            SectionHeader(title = stringResource(R.string.settings_section_gestures))
+            Spacer(modifier = Modifier.height(8.dp))
+            GestureSettingsCard(
+              doubleTapAction = settings.doubleTapAction,
+              swipeUpAction = settings.swipeUpAction,
+              isGestureServiceEnabled = uiState.systemStatus.isGestureServiceEnabled,
+              onClickDoubleTap = { activeGesturePicker = GestureSlot.DOUBLE_TAP },
+              onClickSwipeUp = { activeGesturePicker = GestureSlot.SWIPE_UP },
+              onResetDefaults = onResetGestureActions,
+              onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+            )
+          }
+
+          // 4.3. Notification Badges & Opt-in Live Data (Calendar, Bluetooth, Media Art).
+          item(key = "badges_live_data_section") {
+            SectionHeader(title = stringResource(R.string.settings_section_badges))
+            Spacer(modifier = Modifier.height(8.dp))
+            BadgesAndLiveDataCard(
+              badgeConfig = settings.notificationBadgeConfig,
+              isNotificationAccessEnabled = uiState.isNotificationAccessEnabled,
+              hasCalendarPermission = uiState.hasCalendarPermission,
+              hasBluetoothPermission = uiState.hasBluetoothPermission,
+              onSelectBadgeStyle = onSelectNotificationBadgeStyle,
+              onSelectBadgeColor = onSelectNotificationBadgeColor,
+              onSelectBadgeSize = onSelectNotificationBadgeSize,
+              onSelectBadgePosition = onSelectNotificationBadgePosition,
+              onOpenNotificationAccess = onOpenNotificationAccessSettings,
+              onRequestCalendarPermission = onRequestCalendarPermission,
+              onRequestBluetoothPermission = onRequestBluetoothPermission,
+            )
+          }
+
+          // 4.4. Origin Island Quick Action Toggle Bar customization.
+          item(key = "origin_quick_actions_section") {
+            SectionHeader(title = stringResource(R.string.settings_section_quick_actions))
+            Spacer(modifier = Modifier.height(8.dp))
+            OriginQuickActionsSettingsCard(
+              entries = settings.originQuickActions,
+              systemState = uiState.quickActionState,
+              onPerformAction = onPerformOriginQuickAction,
+              onToggleVisibility = onToggleOriginQuickActionVisibility,
+              onMoveAction = onMoveOriginQuickAction,
+              onResetDefaults = onResetOriginQuickActions,
+              onOpenDndAccess = onOpenDndAccessSettings,
+              onOpenWriteSettings = onOpenWriteSettingsScreen,
+            )
           }
 
           // 4.5. Built-in 3D Glass & Adaptive Color Icon Engine.
@@ -509,6 +601,68 @@ fun SettingsScreen(
               onCheckForUpdates = { showUpToDateDialog = true },
             )
 
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Replay MonoOS 7 First-Time Setup Wizard card.
+            LiquidGlassSurface(
+              shape = RoundedCornerShape(22.dp),
+              elevated = false,
+              shadowElevation = 6.dp,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clip(RoundedCornerShape(22.dp))
+                  .clickable(onClick = onReplayMonoOs7Setup)
+                  .testTag("settings_replay_monoos7_setup"),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Box(
+                  modifier =
+                    Modifier.size(40.dp)
+                      .clip(RoundedCornerShape(14.dp))
+                      .background(
+                        Brush.linearGradient(
+                          colors =
+                            listOf(
+                              glass.accentCyan.copy(alpha = 0.28f),
+                              glass.accentViolet.copy(alpha = 0.28f),
+                            ),
+                        ),
+                      ),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    tint = glass.textPrimary,
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = stringResource(R.string.settings_replay_setup_title),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = glass.textPrimary,
+                  )
+                  Spacer(modifier = Modifier.height(2.dp))
+                  Text(
+                    text = stringResource(R.string.settings_replay_setup_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.textSecondary,
+                  )
+                }
+                Icon(
+                  imageVector = Icons.Rounded.ChevronRight,
+                  contentDescription = null,
+                  tint = glass.textSecondary,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
@@ -658,6 +812,22 @@ fun SettingsScreen(
           }
         }
       }
+
+      // Frosted Dark 3D Liquid Glass gesture action picker modal.
+      GestureActionPickerDialog(
+        slot = activeGesturePicker,
+        selectedAction =
+          if (activeGesturePicker == GestureSlot.DOUBLE_TAP) settings.doubleTapAction
+          else settings.swipeUpAction,
+        onSelectAction = { action ->
+          if (activeGesturePicker == GestureSlot.DOUBLE_TAP) {
+            onSelectDoubleTapAction(action)
+          } else {
+            onSelectSwipeUpAction(action)
+          }
+        },
+        onDismiss = { activeGesturePicker = null },
+      )
     }
   }
 }
@@ -775,75 +945,135 @@ private fun DefaultLauncherCard(
 @Composable
 private fun LiveGlassPreviewCard(
   iconSizeDp: Float,
-  glassOpacity: Float,
   blurIntensity: Float,
+  backdropOpacity: Float,
 ) {
   val glass = MonoGlass
-  val bgRes = if (glass.isDark) R.drawable.img_aurora_dark_1797954941718 else R.drawable.img_aurora_light_clean_1797954964169
+  val density = LocalDensity.current
+  val clampedBlur = blurIntensity.coerceIn(0f, 1f)
+  val clampedBackdrop = backdropOpacity.coerceIn(0.40f, 0.95f)
+  val liveBlurPx = with(density) { (clampedBlur * 22f).dp.toPx() }.roundToInt().coerceAtLeast(0)
+  val cachedPreviewBlur =
+    remember(liveBlurPx) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && liveBlurPx > 1) {
+        BlurEffect(
+          radiusX = liveBlurPx.toFloat(),
+          radiusY = liveBlurPx.toFloat(),
+          edgeTreatment = TileMode.Decal,
+        )
+      } else {
+        null
+      }
+    }
+  val blurPct = (clampedBlur * 100).roundToInt()
+  val opacityPct = (clampedBackdrop * 100).roundToInt()
 
   Box(
     modifier =
       Modifier.fillMaxWidth()
-        .height(132.dp)
-        .clip(RoundedCornerShape(26.dp))
-        .border(1.dp, glass.subtleFrostBorderBrush, RoundedCornerShape(26.dp)),
+        .height(126.dp)
+        .clip(RoundedCornerShape(22.dp))
+        .border(1.dp, glass.subtleFrostBorderBrush, RoundedCornerShape(22.dp))
+        .testTag("settings_live_glass_preview"),
   ) {
+    // Vibrant bright-accent aurora backdrop behind the preview to test real legibility.
     Image(
-      painter = painterResource(id = bgRes),
+      painter = painterResource(id = R.drawable.img_aurora_dark_1797954941718),
       contentDescription = stringResource(R.string.settings_preview_label),
       contentScale = ContentScale.Crop,
-      modifier = Modifier.fillMaxSize(),
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer { renderEffect = cachedPreviewBlur },
+    )
+    // Bright highlight patch to simulate a bright wallpaper area beneath smoked glass.
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer { alpha = 0.28f }
+          .background(
+            Brush.radialGradient(
+              colors = listOf(Color(0xFFE0F2FE), Color.Transparent),
+            ),
+          ),
+    )
+    // Live Dark Smoked Tint layer driven directly by Backdrop Opacity slider (40%–95%) in draw phase.
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer { alpha = clampedBackdrop * 0.72f }
+          .background(Color(0xFF060911)),
     )
     LiquidGlassSurface(
-      modifier = Modifier.fillMaxSize().padding(14.dp),
-      shape = RoundedCornerShape(22.dp),
+      modifier = Modifier.fillMaxSize().padding(12.dp),
+      shape = RoundedCornerShape(18.dp),
       elevated = false,
       strongAuroraBorder = true,
       shadowElevation = 10.dp,
     ) {
       Row(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Box(
           modifier =
-            Modifier.size(iconSizeDp.coerceIn(42f, 58f).dp)
-              .clip(RoundedCornerShape(16.dp))
+            Modifier.size(iconSizeDp.coerceIn(40f, 52f).dp)
+              .clip(RoundedCornerShape(14.dp))
               .background(
                 Brush.linearGradient(
-                  listOf(glass.accentCyan.copy(alpha = 0.40f), glass.accentViolet.copy(alpha = 0.40f)),
+                  listOf(glass.accentCyan.copy(alpha = 0.42f), glass.accentViolet.copy(alpha = 0.42f)),
                 ),
               )
-              .border(1.dp, glass.auroraBorderBrush, RoundedCornerShape(16.dp)),
+              .border(1.dp, glass.auroraBorderBrush, RoundedCornerShape(14.dp)),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
             imageVector = Icons.Outlined.Layers,
             contentDescription = null,
             tint = glass.textPrimary,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(20.dp),
           )
         }
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = stringResource(R.string.settings_preview_title),
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+              color = glass.textPrimary,
+              maxLines = 1,
+            )
+            Box(
+              modifier =
+                Modifier.clip(CircleShape)
+                  .background(glass.accentCyan.copy(alpha = 0.16f))
+                  .border(0.7.dp, glass.accentCyan.copy(alpha = 0.46f), CircleShape)
+                  .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.settings_glass_blur_readout, blurPct, opacityPct),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = glass.accentCyan,
+                maxLines = 1,
+              )
+            }
+          }
           Text(
-            text = stringResource(R.string.settings_preview_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = glass.textPrimary,
-          )
-          Text(
-            text = stringResource(R.string.settings_preview_subtitle),
-            style = MaterialTheme.typography.bodyMedium,
-            color = glass.textSecondary,
+            text = "DECEMBER • Battery • App library",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+            color = glass.textPrimary.copy(alpha = 0.90f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
-          Spacer(modifier = Modifier.height(4.dp))
           Text(
-            text =
-              "Tint ${(glassOpacity * 100).roundToInt()}%  •  Frost ${(blurIntensity * 100).roundToInt()}%  •  ${iconSizeDp.roundToInt()}dp",
+            text = stringResource(R.string.settings_preview_subtitle),
             style = MaterialTheme.typography.labelSmall,
-            color = glass.accentCyan,
+            color = glass.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
       }
@@ -1052,6 +1282,350 @@ private fun GlassSliderRow(
         ),
       modifier = Modifier.fillMaxWidth().testTag(testTag),
     )
+  }
+}
+
+@Composable
+private fun LiveBlurAndOpacityControls(
+  blurIntensity: Float,
+  backdropOpacity: Float,
+  specularHighlightOpacity: Float,
+  onBlurIntensityChange: (Float) -> Unit,
+  onBackdropOpacityChange: (Float) -> Unit,
+  onSpecularHighlightOpacityChange: (Float) -> Unit,
+) {
+  val glass = MonoGlass
+  val haptics = LocalHapticFeedback.current
+  val clampedBlur = blurIntensity.coerceIn(0f, 1f)
+  val clampedOpacity = backdropOpacity.coerceIn(0.40f, 0.95f)
+  val clampedSpecular = specularHighlightOpacity.coerceIn(0f, 1f)
+  val blurPct = (clampedBlur * 100).roundToInt()
+  val opacityPct = (clampedOpacity * 100).roundToInt()
+  val specularPct = (clampedSpecular * 100).roundToInt()
+  val defaultBlur = 0.75f
+  val defaultOpacity = 0.80f
+  val defaultSpecular = 0.75f
+  val showReset =
+    kotlin.math.abs(clampedBlur - defaultBlur) > 0.02f ||
+      kotlin.math.abs(clampedOpacity - defaultOpacity) > 0.02f ||
+      kotlin.math.abs(clampedSpecular - defaultSpecular) > 0.02f
+
+  data class GlassPreset(
+    val label: String,
+    val blur: Float,
+    val opacity: Float,
+    val specular: Float,
+  )
+
+  val presets =
+    listOf(
+      GlassPreset(stringResource(R.string.settings_glass_blur_preset_clear), 0.25f, 0.50f, 0.95f),
+      GlassPreset(stringResource(R.string.settings_glass_blur_preset_smoked), 0.55f, 0.68f, 0.55f),
+      GlassPreset(stringResource(R.string.settings_glass_blur_preset_frosted), 0.75f, 0.80f, 0.75f),
+      GlassPreset(stringResource(R.string.settings_glass_blur_preset_deep), 1.00f, 0.92f, 0.35f),
+    )
+
+  Column(
+    modifier =
+      Modifier.fillMaxWidth()
+        .clip(RoundedCornerShape(20.dp))
+        .background(Color.White.copy(alpha = 0.05f))
+        .border(0.8.dp, glass.subtleFrostBorderBrush, RoundedCornerShape(20.dp))
+        .padding(horizontal = 14.dp, vertical = 14.dp)
+        .testTag("settings_live_blur_card"),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    // 1. Live Blur Intensity Slider (0%–100%, default 75%)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.Contrast,
+          contentDescription = null,
+          tint = glass.accentCyan,
+          modifier = Modifier.size(18.dp),
+        )
+        Text(
+          text = stringResource(R.string.settings_glass_blur_label),
+          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+          color = glass.textPrimary,
+          modifier = Modifier.weight(1f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Box(
+          modifier =
+            Modifier.clip(CircleShape)
+              .background(glass.accentCyan.copy(alpha = 0.16f))
+              .border(0.75.dp, glass.accentCyan.copy(alpha = 0.48f), CircleShape)
+              .padding(horizontal = 10.dp, vertical = 3.dp)
+              .testTag("settings_blur_badge"),
+        ) {
+          Text(
+            text = stringResource(R.string.settings_glass_blur_badge, blurPct),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = glass.accentCyan,
+            maxLines = 1,
+          )
+        }
+      }
+      Text(
+        text = stringResource(R.string.settings_glass_blur_helper),
+        style = MaterialTheme.typography.bodySmall,
+        color = glass.textMuted,
+      )
+      Slider(
+        value = clampedBlur,
+        onValueChange = onBlurIntensityChange,
+        valueRange = 0.0f..1.0f,
+        colors =
+          SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = glass.accentCyan,
+            inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+          ),
+        modifier = Modifier.fillMaxWidth().testTag("settings_blur_slider"),
+      )
+    }
+
+    HorizontalDivider(color = glass.dividerColor, thickness = 0.7.dp)
+
+    // 2. Live Backdrop Opacity Slider (40%–95%, default 80%)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.DarkMode,
+          contentDescription = null,
+          tint = glass.accentViolet,
+          modifier = Modifier.size(18.dp),
+        )
+        Text(
+          text = stringResource(R.string.settings_glass_backdrop_opacity_label),
+          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+          color = glass.textPrimary,
+          modifier = Modifier.weight(1f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Box(
+          modifier =
+            Modifier.clip(CircleShape)
+              .background(glass.accentViolet.copy(alpha = 0.18f))
+              .border(0.75.dp, glass.accentViolet.copy(alpha = 0.48f), CircleShape)
+              .padding(horizontal = 10.dp, vertical = 3.dp)
+              .testTag("settings_backdrop_opacity_badge"),
+        ) {
+          Text(
+            text = stringResource(R.string.settings_glass_blur_badge, opacityPct),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = glass.accentViolet,
+            maxLines = 1,
+          )
+        }
+      }
+      Text(
+        text = stringResource(R.string.settings_glass_backdrop_opacity_helper),
+        style = MaterialTheme.typography.bodySmall,
+        color = glass.textMuted,
+      )
+      Slider(
+        value = clampedOpacity,
+        onValueChange = onBackdropOpacityChange,
+        valueRange = 0.40f..0.95f,
+        colors =
+          SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = glass.accentViolet,
+            inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+          ),
+        modifier = Modifier.fillMaxWidth().testTag("settings_backdrop_opacity_slider"),
+      )
+      // Visual density strip showing exact dark smoked tint gradient from 40% to 95%.
+      Box(
+        modifier =
+          Modifier.fillMaxWidth()
+            .height(6.dp)
+            .clip(CircleShape)
+            .background(
+              Brush.horizontalGradient(
+                listOf(
+                  Color(0xFF0A0E17).copy(alpha = 0.40f),
+                  Color(0xFF0A0E17).copy(alpha = 0.95f),
+                ),
+              ),
+            )
+            .border(0.5.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+      )
+    }
+
+    HorizontalDivider(color = glass.dividerColor, thickness = 0.7.dp)
+
+    // 3. Specular Highlight Opacity Slider (0%–100%, default 75%)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.AutoAwesome,
+          contentDescription = null,
+          tint = Color.White,
+          modifier = Modifier.size(18.dp),
+        )
+        Text(
+          text = stringResource(R.string.settings_glass_specular_label),
+          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+          color = glass.textPrimary,
+          modifier = Modifier.weight(1f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Box(
+          modifier =
+            Modifier.clip(CircleShape)
+              .background(Color.White.copy(alpha = 0.14f))
+              .border(0.75.dp, Color.White.copy(alpha = 0.44f), CircleShape)
+              .padding(horizontal = 10.dp, vertical = 3.dp)
+              .testTag("settings_specular_opacity_badge"),
+        ) {
+          Text(
+            text = stringResource(R.string.settings_glass_blur_badge, specularPct),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+            maxLines = 1,
+          )
+        }
+      }
+      Text(
+        text = stringResource(R.string.settings_glass_specular_helper),
+        style = MaterialTheme.typography.bodySmall,
+        color = glass.textMuted,
+      )
+      Slider(
+        value = clampedSpecular,
+        onValueChange = onSpecularHighlightOpacityChange,
+        valueRange = 0.0f..1.0f,
+        colors =
+          SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = Color.White.copy(alpha = 0.92f),
+            inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+          ),
+        modifier = Modifier.fillMaxWidth().testTag("settings_specular_opacity_slider"),
+      )
+      // Live glossy specular rim preview bar showing matte (0%) to bright crystal edge (100%).
+      Box(
+        modifier =
+          Modifier.fillMaxWidth()
+            .height(6.dp)
+            .clip(CircleShape)
+            .background(
+              Brush.horizontalGradient(
+                listOf(
+                  Color.White.copy(alpha = 0.04f),
+                  Color.White.copy(alpha = (0.35f + clampedSpecular * 0.65f).coerceIn(0.05f, 1.0f)),
+                  glass.accentCyan.copy(alpha = (0.12f + clampedSpecular * 0.68f).coerceIn(0.05f, 0.85f)),
+                ),
+              ),
+            )
+            .border(0.5.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+      )
+    }
+
+    // Quick curated presets updating blur radius, dark smoked tint, and specular highlight together.
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      presets.forEach { preset ->
+        val isSelected =
+          kotlin.math.abs(clampedBlur - preset.blur) < 0.06f &&
+            kotlin.math.abs(clampedOpacity - preset.opacity) < 0.05f &&
+            kotlin.math.abs(clampedSpecular - preset.specular) < 0.08f
+        Box(
+          modifier =
+            Modifier.weight(1f)
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(14.dp))
+              .background(
+                if (isSelected) glass.accentCyan.copy(alpha = 0.22f)
+                else Color.White.copy(alpha = 0.05f),
+              )
+              .border(
+                width = if (isSelected) 1.dp else 0.65.dp,
+                brush = if (isSelected) glass.auroraBorderBrush else glass.subtleFrostBorderBrush,
+                shape = RoundedCornerShape(14.dp),
+              )
+              .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(bounded = true, color = glass.accentCyan.copy(alpha = 0.25f)),
+                onClick = {
+                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onBlurIntensityChange(preset.blur)
+                  onBackdropOpacityChange(preset.opacity)
+                  onSpecularHighlightOpacityChange(preset.specular)
+                },
+              )
+              .padding(vertical = 8.dp)
+              .testTag("settings_blur_preset_${preset.label.lowercase()}"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = preset.label,
+            style =
+              MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+              ),
+            color = if (isSelected) glass.textPrimary else glass.textSecondary,
+            maxLines = 1,
+          )
+        }
+      }
+    }
+
+    if (showReset) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+      ) {
+        Row(
+          modifier =
+            Modifier.minimumInteractiveComponentSize()
+              .clip(CircleShape)
+              .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onBlurIntensityChange(defaultBlur)
+                onBackdropOpacityChange(defaultOpacity)
+                onSpecularHighlightOpacityChange(defaultSpecular)
+              }
+              .padding(horizontal = 10.dp, vertical = 6.dp)
+              .testTag("settings_blur_reset_button"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Refresh,
+            contentDescription = stringResource(R.string.settings_glass_blur_reset),
+            tint = glass.accentCyan,
+            modifier = Modifier.size(15.dp),
+          )
+          Text(
+            text = stringResource(R.string.settings_glass_blur_reset),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = glass.accentCyan,
+          )
+        }
+      }
+    }
   }
 }
 

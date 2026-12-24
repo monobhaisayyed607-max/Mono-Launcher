@@ -1,35 +1,70 @@
 package com.example.ui
 
 import android.app.Application
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.provider.Settings
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.AppRepository
+import com.example.data.AppWidgetRepository
+import com.example.data.DeviceIntegrationsRepository
 import com.example.data.HealthStepMonitor
 import com.example.data.PageRemovalOutcome
 import com.example.data.PhotoCollageStore
 import com.example.data.PreferencesRepository
+import com.example.data.QuickActionOutcome
+import com.example.data.QuickActionSystemController
 import com.example.data.SystemStatusMonitor
 import com.example.data.WeatherRepository
 import com.example.model.ActiveOverlay
 import com.example.model.AppEntry
 import com.example.model.BackdropMode
+import com.example.model.BuiltInWidgetCategory
 import com.example.model.CityResult
 import com.example.model.ContextMenuRequest
+import com.example.model.DrawerSortMode
 import com.example.model.DrawerTab
+import com.example.model.ExternalWidgetProvider
+import com.example.model.GestureAction
 import com.example.model.GridPreset
 import com.example.model.HealthState
+import com.example.service.LauncherAccessibilityService
+import com.example.service.MonoNotificationListenerService
 import com.example.model.HomeQuickActionRequest
 import com.example.model.HomeWidgetKind
 import com.example.model.IconStyleMode
 import com.example.model.LauncherToast
 import com.example.model.LauncherUiState
+import com.example.model.MonoCompanionApps
+import com.example.model.NotificationBadgeColor
+import com.example.model.NotificationBadgePosition
+import com.example.model.NotificationBadgeSize
+import com.example.model.NotificationBadgeStyle
+import com.example.model.OriginQuickActionEntry
+import com.example.model.OriginQuickActionKind
+import com.example.model.ClearedQuickNoteBackup
+import com.example.model.PlacedAppWidget
+import com.example.model.PlacedBuiltInWidget
 import com.example.model.QuickActionSource
+import com.example.model.QuickNoteItem
+import com.example.model.QuickNoteSyncState
 import com.example.model.ThemeMode
+import com.example.model.TodayStackCardKind
 import com.example.model.WeatherPlacement
 import com.example.model.WeatherWidgetSize
+import com.example.model.WidgetPlacementTarget
+import com.example.model.WidgetSizePreset
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +72,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Coordinates installed app indexing, DataStore settings persistence, live system broadcasts,
@@ -49,6 +85,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val preferencesRepository = PreferencesRepository(appContext)
   private val weatherRepository = WeatherRepository(appContext)
   private val photoCollageStore = PhotoCollageStore(appContext)
+  val appWidgetRepository = AppWidgetRepository(appContext)
+  private val quickActionController = QuickActionSystemController(appContext)
 
   private val _uiState =
     MutableStateFlow(
@@ -62,6 +100,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var citySearchJob: Job? = null
   private var healthJob: Job? = null
   private var islandAutoCollapseJob: Job? = null
+  private var quickNotesSaveJob: Job? = null
+  private var quickNotesSavedIdleJob: Job? = null
   private var lastChargingState: Boolean? = null
   private var isIslandAutoExpanded: Boolean = false
   private var initialWeatherLoaded = false
@@ -70,9 +110,46 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     observeSettings()
     observeSystemStatus()
     observePackageChanges()
+    observeNotificationAndMedia()
     refreshApps()
     refreshDefaultLauncherStatus()
     refreshHealthStatus()
+    refreshIntegrationPermissions()
+    observeQuickActionState()
+  }
+
+  private fun observeQuickActionState() {
+    quickActionController.startListening()
+    viewModelScope.launch {
+      quickActionController.state.collect { snapshot ->
+        _uiState.update { it.copy(quickActionState = snapshot) }
+      }
+    }
+  }
+
+  override fun onCleared() {
+    quickActionController.stopListening()
+    super.onCleared()
+  }
+
+  private fun observeNotificationAndMedia() {
+    viewModelScope.launch {
+      MonoNotificationListenerService.notificationCounts.collect { counts ->
+        _uiState.update { it.copy(notificationCounts = counts) }
+      }
+    }
+    viewModelScope.launch {
+      MonoNotificationListenerService.activeMedia.collect { media ->
+        _uiState.update { state ->
+          state.copy(
+            activeMedia = media,
+            originIsland =
+              if (media.hasSession) state.originIsland.copy(isMusicActive = media.isPlaying)
+              else state.originIsland,
+          )
+        }
+      }
+    }
   }
 
   private fun observeSettings() {
@@ -80,10 +157,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       preferencesRepository.settingsFlow.collect { settings ->
         val previous = _uiState.value.settings
         _uiState.update { state ->
+          val isFirstSettingsLoad = !state.hasLoadedSettings
           val nextState =
             state.copy(
               settings = settings,
               weather = state.weather.copy(cityName = settings.weatherCityName),
+              hasLoadedSettings = true,
+              isMonoOs7SetupVisible =
+                if (isFirstSettingsLoad && !settings.hasCompletedMonoOs7Setup) {
+                  true
+                } else {
+                  state.isMonoOs7SetupVisible
+                },
+              isMonoOs7SetupReplay =
+                if (isFirstSettingsLoad && !settings.hasCompletedMonoOs7Setup) {
+                  false
+                } else {
+                  state.isMonoOs7SetupReplay
+                },
             )
           val categories =
             if (nextState.allApps.isNotEmpty() &&
@@ -201,37 +292,77 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       }
 
       val validPackages = apps.mapTo(HashSet()) { it.packageName }
+      val defaultDock =
+        if (apps.isNotEmpty()) appRepository.pickDefaultDockPackages(apps) else emptyList()
       if (!_uiState.value.settings.dockInitialized && apps.isNotEmpty()) {
-        val defaults = appRepository.pickDefaultDockPackages(apps)
-        preferencesRepository.initializeDefaultDockIfNeeded(defaults)
+        preferencesRepository.initializeDefaultDockIfNeeded(defaultDock)
       } else if (apps.isNotEmpty()) {
         preferencesRepository.pruneMissingPackages(validPackages)
+        preferencesRepository.reseedDockIfEmpty(defaultDock, validPackages)
+      }
+
+      if (apps.isNotEmpty()) {
+        val activeDock =
+          _uiState.value.settings.dockPackages.filter { it in validPackages }.ifEmpty { defaultDock }
+        val homeDefaults =
+          appRepository.pickDefaultHomePackages(
+            allApps = apps,
+            dockPackages = activeDock,
+            maxCount = _uiState.value.settings.gridPreset.pageCapacity,
+          )
+        preferencesRepository.ensureDefaultHomePagesPopulated(homeDefaults, validPackages)
       }
     }
   }
 
   fun refreshDefaultLauncherStatus() {
-    val isDefault = appRepository.isDefaultLauncher()
-    _uiState.update { state ->
-      state.copy(systemStatus = state.systemStatus.copy(isDefaultLauncher = isDefault))
+    viewModelScope.launch {
+      val (isDefault, gestureEnabled) =
+        withContext(Dispatchers.IO) {
+          appRepository.isDefaultLauncher() to
+            LauncherAccessibilityService.isServiceEnabled(appContext)
+        }
+      _uiState.update { state ->
+        state.copy(
+          systemStatus =
+            state.systemStatus.copy(
+              isDefaultLauncher = isDefault,
+              isGestureServiceEnabled = gestureEnabled,
+            ),
+        )
+      }
     }
   }
 
   fun refreshClockAndStatus() {
-    val clock = SystemStatusMonitor.readClockSnapshot(appContext)
-    val isDefault = appRepository.isDefaultLauncher()
-    val musicPlaying = appRepository.isMusicPlaying()
-    _uiState.update { state ->
-      state.copy(
-        systemStatus =
-          state.systemStatus.copy(
-            timeText = clock.timeText,
-            periodText = clock.periodText,
-            dateText = clock.dateText,
-            isDefaultLauncher = isDefault,
-          ),
-        originIsland = state.originIsland.copy(isMusicActive = musicPlaying),
-      )
+    viewModelScope.launch {
+      val (clock, isDefault, musicPlaying) =
+        withContext(Dispatchers.IO) {
+          Triple(
+            SystemStatusMonitor.readClockSnapshot(appContext),
+            appRepository.isDefaultLauncher(),
+            appRepository.isMusicPlaying(),
+          )
+        }
+      val gestureEnabled =
+        withContext(Dispatchers.IO) {
+          LauncherAccessibilityService.isServiceEnabled(appContext)
+        }
+      _uiState.update { state ->
+        state.copy(
+          systemStatus =
+            state.systemStatus.copy(
+              timeText = clock.timeText,
+              periodText = clock.periodText,
+              dateText = clock.dateText,
+              isDefaultLauncher = isDefault,
+              isGestureServiceEnabled = gestureEnabled,
+            ),
+          originIsland = state.originIsland.copy(isMusicActive = musicPlaying || state.activeMedia.isPlaying),
+        )
+      }
+      refreshIntegrationPermissions()
+      quickActionController.refreshState()
     }
   }
 
@@ -239,6 +370,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun expandOriginIsland() {
     cancelIslandAutoCollapse()
+    quickActionController.refreshState()
     val musicPlaying = appRepository.isMusicPlaying()
     _uiState.update { state ->
       state.copy(
@@ -383,20 +515,86 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun toggleMediaPlayback() {
     cancelIslandAutoCollapse()
-    appRepository.toggleMediaPlayPause()
+    if (!MonoNotificationListenerService.togglePlayPause()) {
+      appRepository.toggleMediaPlayPause()
+    }
     viewModelScope.launch {
       delay(160L)
-      val musicPlaying = appRepository.isMusicPlaying()
+      val musicPlaying =
+        _uiState.value.activeMedia.isPlaying || appRepository.isMusicPlaying()
       _uiState.update { state ->
         state.copy(originIsland = state.originIsland.copy(isMusicActive = musicPlaying))
       }
     }
   }
 
+  fun skipMediaNext() {
+    MonoNotificationListenerService.skipToNext()
+  }
+
+  fun skipMediaPrevious() {
+    MonoNotificationListenerService.skipToPrevious()
+  }
+
   fun openCameraShortcut() {
     collapseOriginIsland()
     if (!appRepository.openCamera()) {
       showToast(appContext.getString(R.string.msg_app_not_available, "Camera"))
+    }
+  }
+
+  fun performOriginQuickAction(kind: OriginQuickActionKind) {
+    val outcome =
+      when (kind) {
+        OriginQuickActionKind.FLASHLIGHT -> quickActionController.toggleFlashlight()
+        OriginQuickActionKind.DND -> quickActionController.toggleDnd()
+        OriginQuickActionKind.WIFI -> quickActionController.openWifiPanel()
+        OriginQuickActionKind.BLUETOOTH -> quickActionController.openBluetoothSettings()
+        OriginQuickActionKind.RINGER -> quickActionController.cycleRingerMode()
+        OriginQuickActionKind.AUTO_ROTATE -> quickActionController.toggleAutoRotate()
+        OriginQuickActionKind.MOBILE_DATA -> quickActionController.openMobileDataPanel()
+      }
+    when (outcome) {
+      QuickActionOutcome.Success -> Unit
+      QuickActionOutcome.UnavailableFlash -> showToast(appContext.getString(R.string.island_toast_no_flash))
+      QuickActionOutcome.TorchFailed -> showToast(appContext.getString(R.string.island_toast_torch_error))
+      QuickActionOutcome.NeedsDndAccess -> showToast(appContext.getString(R.string.island_toast_grant_dnd))
+      QuickActionOutcome.NeedsWriteSettings -> showToast(appContext.getString(R.string.island_toast_grant_write_settings))
+      QuickActionOutcome.LaunchFailed -> showToast(appContext.getString(R.string.island_toast_settings_unavailable))
+    }
+  }
+
+  fun toggleOriginQuickActionVisibility(kind: OriginQuickActionKind, enabled: Boolean) {
+    val updated =
+      OriginQuickActionEntry.normalized(_uiState.value.settings.originQuickActions).map { entry ->
+        if (entry.kind == kind) entry.copy(enabled = enabled) else entry
+      }
+    viewModelScope.launch { preferencesRepository.setOriginQuickActions(updated) }
+  }
+
+  fun moveOriginQuickAction(fromIndex: Int, toIndex: Int) {
+    val current = OriginQuickActionEntry.normalized(_uiState.value.settings.originQuickActions).toMutableList()
+    if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+    val moved = current.removeAt(fromIndex)
+    current.add(toIndex, moved)
+    viewModelScope.launch { preferencesRepository.setOriginQuickActions(current) }
+  }
+
+  fun resetOriginQuickActions() {
+    viewModelScope.launch {
+      preferencesRepository.setOriginQuickActions(OriginQuickActionEntry.DEFAULT_LIST)
+    }
+  }
+
+  fun openDndAccessSettings() {
+    if (!quickActionController.openDndAccessSettings()) {
+      showToast(appContext.getString(R.string.island_toast_settings_unavailable))
+    }
+  }
+
+  fun openWriteSettingsScreen() {
+    if (!quickActionController.openWriteSettingsScreen()) {
+      showToast(appContext.getString(R.string.island_toast_settings_unavailable))
     }
   }
 
@@ -611,13 +809,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun closeSearchSpotlight() {
-    _uiState.update {
-      it.copy(
-        activeOverlay = ActiveOverlay.HOME,
-        searchQuery = "",
-        focusSearchOnDrawerOpen = false,
-        contextMenu = null,
-      )
+    _uiState.update { state ->
+      if (state.activeOverlay == ActiveOverlay.SEARCH_SPOTLIGHT) {
+        state.copy(
+          activeOverlay = ActiveOverlay.HOME,
+          searchQuery = "",
+          focusSearchOnDrawerOpen = false,
+          contextMenu = null,
+        )
+      } else {
+        state.copy(
+          searchQuery = "",
+          focusSearchOnDrawerOpen = false,
+        )
+      }
     }
   }
 
@@ -703,10 +908,575 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         homeQuickAction = null,
       )
     }
+    loadExternalWidgetProviders()
   }
 
   fun closeWidgetPicker() {
     _uiState.update { it.copy(activeOverlay = ActiveOverlay.HOME, contextMenu = null) }
+  }
+
+  fun onWidgetHostStart() {
+    appWidgetRepository.startListening()
+  }
+
+  fun onWidgetHostStop() {
+    appWidgetRepository.stopListening()
+  }
+
+  fun loadExternalWidgetProviders() {
+    if (_uiState.value.isLoadingExternalWidgets) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingExternalWidgets = true) }
+      val groups = appWidgetRepository.loadInstalledProviderGroups()
+      _uiState.update {
+        it.copy(
+          externalWidgetGroups = groups,
+          isLoadingExternalWidgets = false,
+        )
+      }
+    }
+  }
+
+  suspend fun loadExternalWidgetPreview(info: AppWidgetProviderInfo): ImageBitmap? =
+    appWidgetRepository.loadPreviewBitmap(info)
+
+  fun toggleTodayStackCard(kind: TodayStackCardKind, enabled: Boolean) {
+    val updated =
+      _uiState.value.settings.todayStack.map { entry ->
+        if (entry.kind == kind) entry.copy(enabled = enabled) else entry
+      }
+    viewModelScope.launch {
+      preferencesRepository.setTodayStackEntries(updated)
+    }
+  }
+
+  fun moveTodayStackCard(fromIndex: Int, toIndex: Int) {
+    val current = _uiState.value.settings.todayStack.toMutableList()
+    if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+    val moved = current.removeAt(fromIndex)
+    current.add(toIndex, moved)
+    viewModelScope.launch {
+      preferencesRepository.setTodayStackEntries(current)
+    }
+  }
+
+  fun addBuiltInWidget(
+    category: BuiltInWidgetCategory,
+    styleIndex: Int,
+    styleTitle: String,
+    placementTarget: WidgetPlacementTarget = WidgetPlacementTarget.TODAY,
+  ) {
+    val defaultSize =
+      when {
+        category == BuiltInWidgetCategory.RECORDER && styleIndex == 1 -> WidgetSizePreset.COMPACT
+        category == BuiltInWidgetCategory.WEATHER && styleIndex == 2 -> WidgetSizePreset.COMPACT
+        category == BuiltInWidgetCategory.NOTES && styleIndex == 2 -> WidgetSizePreset.COMPACT
+        else -> WidgetSizePreset.MEDIUM
+      }
+    val widget =
+      PlacedBuiltInWidget(
+        id = "bi_${category.key}_${UUID.randomUUID().toString().take(8)}",
+        category = category,
+        styleIndex = styleIndex.coerceIn(0, category.styles.lastIndex),
+        styleTitle = styleTitle.ifBlank { category.styles.first().title },
+        placementTarget = placementTarget,
+        sizePreset = defaultSize,
+      )
+    viewModelScope.launch {
+      preferencesRepository.addPlacedBuiltInWidget(widget)
+      val targetPage =
+        if (placementTarget == WidgetPlacementTarget.TODAY) 0
+        else _uiState.value.heroHomePagerIndex
+      val targetLabel =
+        appContext.getString(
+          if (placementTarget == WidgetPlacementTarget.TODAY) R.string.widget_place_today
+          else R.string.widget_place_home,
+        )
+      _uiState.update {
+        it.copy(
+          activeOverlay = ActiveOverlay.HOME,
+          requestedHomePage = targetPage,
+        )
+      }
+      showToast(appContext.getString(R.string.widget_added_to_target, category.title, targetLabel))
+    }
+  }
+
+  fun removeBuiltInWidget(widgetId: String) {
+    viewModelScope.launch {
+      preferencesRepository.removePlacedBuiltInWidget(widgetId)
+    }
+  }
+
+  fun resizeBuiltInWidget(widgetId: String, sizePreset: WidgetSizePreset) {
+    viewModelScope.launch {
+      preferencesRepository.updateBuiltInWidgetSize(widgetId, sizePreset)
+    }
+  }
+
+  fun moveBuiltInWidgetTarget(widgetId: String, target: WidgetPlacementTarget) {
+    val item = _uiState.value.settings.placedBuiltInWidgets.firstOrNull { it.id == widgetId }
+    viewModelScope.launch {
+      preferencesRepository.updateBuiltInWidgetTarget(widgetId, target)
+      val label = item?.category?.title ?: "Widget"
+      showToast(
+        appContext.getString(
+          if (target == WidgetPlacementTarget.HOME) R.string.widget_moved_to_home
+          else R.string.widget_moved_to_today,
+          label,
+        ),
+      )
+    }
+  }
+
+  fun updateBuiltInNoteText(widgetId: String, noteText: String) {
+    // Route legacy per-widget edits into the shared auto-synced Quick Notes store.
+    updateActiveQuickNoteContent(noteText)
+  }
+
+  // ---- Shared Local Auto-Synced Quick Notes ----
+
+  private fun currentSortedNotes(state: LauncherUiState = _uiState.value): List<QuickNoteItem> =
+    state.quickNotesState.sortedNotes
+
+  private fun activeQuickNoteOf(state: LauncherUiState = _uiState.value): QuickNoteItem =
+    state.quickNotesState.activeNote
+
+  private fun scheduleQuickNotesPersist(
+    notes: List<QuickNoteItem>,
+    activeNoteId: String,
+    immediate: Boolean = false,
+  ) {
+    quickNotesSaveJob?.cancel()
+    quickNotesSavedIdleJob?.cancel()
+    _uiState.update { it.copy(quickNotesSyncState = QuickNoteSyncState.SAVING) }
+    quickNotesSaveJob =
+      viewModelScope.launch {
+        if (!immediate) delay(240L)
+        preferencesRepository.saveQuickNotes(notes, activeNoteId)
+        _uiState.update { it.copy(quickNotesSyncState = QuickNoteSyncState.SAVED) }
+        quickNotesSavedIdleJob =
+          viewModelScope.launch {
+            delay(2200L)
+            _uiState.update { cur ->
+              if (cur.quickNotesSyncState == QuickNoteSyncState.SAVED) {
+                cur.copy(quickNotesSyncState = QuickNoteSyncState.IDLE)
+              } else {
+                cur
+              }
+            }
+          }
+      }
+  }
+
+  private fun flushQuickNotesNow() {
+    val cur = _uiState.value
+    if (quickNotesSaveJob?.isActive == true) {
+      scheduleQuickNotesPersist(
+        notes = cur.settings.quickNotes,
+        activeNoteId = cur.settings.activeQuickNoteId,
+        immediate = true,
+      )
+    }
+  }
+
+  fun updateActiveQuickNoteContent(content: String) {
+    val clipped = content.take(QuickNoteItem.MAX_CONTENT_LENGTH)
+    val now = System.currentTimeMillis()
+    val state = _uiState.value
+    val active = activeQuickNoteOf(state)
+    if (active.content == clipped) return
+    val baseNotes = currentSortedNotes(state)
+    val updatedNotes =
+      baseNotes.map { note ->
+        if (note.id == active.id) note.copy(content = clipped, updatedAtMillis = now) else note
+      }
+    _uiState.update { cur ->
+      cur.copy(
+        settings =
+          cur.settings.copy(
+            quickNotes = updatedNotes,
+            activeQuickNoteId = active.id,
+          ),
+        clearedQuickNoteBackup =
+          if (cur.clearedQuickNoteBackup?.noteId == active.id && clipped.isNotEmpty()) null
+          else cur.clearedQuickNoteBackup,
+      )
+    }
+    scheduleQuickNotesPersist(updatedNotes, active.id, immediate = false)
+  }
+
+  fun updateActiveQuickNoteTitle(title: String) {
+    val clipped = title.take(QuickNoteItem.MAX_TITLE_LENGTH)
+    val now = System.currentTimeMillis()
+    val state = _uiState.value
+    val active = activeQuickNoteOf(state)
+    if (active.title == clipped) return
+    val updatedNotes =
+      currentSortedNotes(state).map { note ->
+        if (note.id == active.id) note.copy(title = clipped, updatedAtMillis = now) else note
+      }
+    _uiState.update { cur ->
+      cur.copy(
+        settings =
+          cur.settings.copy(
+            quickNotes = updatedNotes,
+            activeQuickNoteId = active.id,
+          ),
+      )
+    }
+    scheduleQuickNotesPersist(updatedNotes, active.id, immediate = false)
+  }
+
+  fun selectQuickNote(noteId: String) {
+    val notes = currentSortedNotes()
+    val target = notes.firstOrNull { it.id == noteId } ?: return
+    flushQuickNotesNow()
+    _uiState.update { cur ->
+      cur.copy(
+        settings = cur.settings.copy(activeQuickNoteId = target.id),
+      )
+    }
+    scheduleQuickNotesPersist(notes, target.id, immediate = true)
+  }
+
+  fun cycleNextQuickNote() {
+    val notes = currentSortedNotes()
+    if (notes.size <= 1) return
+    val active = activeQuickNoteOf()
+    val idx = notes.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
+    val next = notes[(idx + 1) % notes.size]
+    selectQuickNote(next.id)
+  }
+
+  fun createQuickNote() {
+    val current = currentSortedNotes()
+    if (current.size >= QuickNoteItem.MAX_NOTES) {
+      showToast(appContext.getString(R.string.quick_notes_limit_toast, QuickNoteItem.MAX_NOTES))
+      return
+    }
+    flushQuickNotesNow()
+    val created = QuickNoteItem.createNew(current.size + 1)
+    val updated = QuickNoteItem.sortedPinnedFirst(listOf(created) + current)
+    _uiState.update { cur ->
+      cur.copy(
+        settings =
+          cur.settings.copy(
+            quickNotes = updated,
+            activeQuickNoteId = created.id,
+          ),
+        clearedQuickNoteBackup = null,
+      )
+    }
+    scheduleQuickNotesPersist(updated, created.id, immediate = true)
+  }
+
+  fun togglePinQuickNote(noteId: String) {
+    val current = currentSortedNotes()
+    var nowPinned = false
+    val updated =
+      QuickNoteItem.sortedPinnedFirst(
+        current.map { note ->
+          if (note.id == noteId) {
+            nowPinned = !note.isPinned
+            note.copy(isPinned = nowPinned, updatedAtMillis = System.currentTimeMillis())
+          } else {
+            note
+          }
+        },
+      )
+    val activeId = _uiState.value.quickNotesState.activeNote.id
+    _uiState.update { cur ->
+      cur.copy(
+        settings = cur.settings.copy(quickNotes = updated, activeQuickNoteId = activeId),
+      )
+    }
+    scheduleQuickNotesPersist(updated, activeId, immediate = true)
+    showToast(
+      appContext.getString(
+        if (nowPinned) R.string.quick_notes_pinned_toast else R.string.quick_notes_unpinned_toast,
+      ),
+    )
+  }
+
+  fun deleteQuickNote(noteId: String) {
+    val current = currentSortedNotes()
+    val remaining =
+      current.filterNot { it.id == noteId }
+        .ifEmpty { listOf(QuickNoteItem.createDefault()) }
+    val nextActiveId =
+      if (_uiState.value.quickNotesState.activeNote.id == noteId) remaining.first().id
+      else _uiState.value.quickNotesState.activeNote.id
+    _uiState.update { cur ->
+      cur.copy(
+        settings = cur.settings.copy(quickNotes = remaining, activeQuickNoteId = nextActiveId),
+        clearedQuickNoteBackup =
+          if (cur.clearedQuickNoteBackup?.noteId == noteId) null else cur.clearedQuickNoteBackup,
+      )
+    }
+    scheduleQuickNotesPersist(remaining, nextActiveId, immediate = true)
+    showToast(appContext.getString(R.string.quick_notes_deleted_toast))
+  }
+
+  fun clearActiveQuickNote() {
+    val state = _uiState.value
+    val active = activeQuickNoteOf(state)
+    if (active.content.isEmpty() && active.title.isEmpty()) return
+    val backup = ClearedQuickNoteBackup(noteId = active.id, title = active.title, content = active.content)
+    val now = System.currentTimeMillis()
+    val updated =
+      currentSortedNotes(state).map { note ->
+        if (note.id == active.id) note.copy(title = "", content = "", updatedAtMillis = now) else note
+      }
+    _uiState.update { cur ->
+      cur.copy(
+        settings = cur.settings.copy(quickNotes = updated, activeQuickNoteId = active.id),
+        clearedQuickNoteBackup = backup,
+      )
+    }
+    scheduleQuickNotesPersist(updated, active.id, immediate = true)
+    showToast(appContext.getString(R.string.quick_notes_cleared_toast))
+  }
+
+  fun undoClearQuickNote() {
+    val state = _uiState.value
+    val backup = state.clearedQuickNoteBackup ?: return
+    val now = System.currentTimeMillis()
+    val updated =
+      currentSortedNotes(state).map { note ->
+        if (note.id == backup.noteId) {
+          note.copy(title = backup.title, content = backup.content, updatedAtMillis = now)
+        } else {
+          note
+        }
+      }
+    _uiState.update { cur ->
+      cur.copy(
+        settings = cur.settings.copy(quickNotes = updated, activeQuickNoteId = backup.noteId),
+        clearedQuickNoteBackup = null,
+      )
+    }
+    scheduleQuickNotesPersist(updated, backup.noteId, immediate = true)
+  }
+
+  fun copyActiveQuickNote() {
+    val active = activeQuickNoteOf()
+    val textToCopy =
+      buildString {
+        if (active.title.isNotBlank()) append(active.title.trim())
+        if (active.content.isNotBlank()) {
+          if (isNotEmpty()) append("\n")
+          append(active.content)
+        }
+      }
+    if (textToCopy.isBlank()) {
+      showToast(appContext.getString(R.string.quick_notes_nothing_to_copy))
+      return
+    }
+    runCatching {
+      val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+      clipboard.setPrimaryClip(ClipData.newPlainText(active.displayTitle, textToCopy))
+    }.onSuccess {
+      showToast(appContext.getString(R.string.quick_notes_copied_toast))
+    }
+  }
+
+  fun appendVoiceTextToQuickNote(spoken: String) {
+    val clean = spoken.trim()
+    if (clean.isEmpty()) return
+    val state = _uiState.value
+    val active = activeQuickNoteOf(state)
+    val merged =
+      if (active.content.isBlank()) clean
+      else if (active.content.endsWith("\n") || active.content.endsWith(" ")) "${active.content}$clean"
+      else "${active.content}\n$clean"
+    val clipped = merged.take(QuickNoteItem.MAX_CONTENT_LENGTH)
+    val now = System.currentTimeMillis()
+    val updated =
+      currentSortedNotes(state).map { note ->
+        if (note.id == active.id) note.copy(content = clipped, updatedAtMillis = now) else note
+      }
+    _uiState.update { cur ->
+      cur.copy(
+        settings = cur.settings.copy(quickNotes = updated, activeQuickNoteId = active.id),
+        clearedQuickNoteBackup = null,
+      )
+    }
+    scheduleQuickNotesPersist(updated, active.id, immediate = true)
+    showToast(appContext.getString(R.string.quick_notes_voice_added_toast))
+  }
+
+  fun openQuickNotesEditor() {
+    _uiState.update { it.copy(isQuickNotesEditorOpen = true) }
+  }
+
+  fun closeQuickNotesEditor() {
+    flushQuickNotesNow()
+    _uiState.update { it.copy(isQuickNotesEditorOpen = false) }
+  }
+
+  fun commitBoundAppWidget(
+    appWidgetId: Int,
+    provider: ExternalWidgetProvider,
+    placementTarget: WidgetPlacementTarget = WidgetPlacementTarget.TODAY,
+  ) {
+    val placed =
+      PlacedAppWidget(
+        appWidgetId = appWidgetId,
+        providerPackage = provider.packageName,
+        providerClass = provider.component.className,
+        label = provider.widgetLabel,
+        minHeightDp = provider.minHeightDp.coerceIn(88, 360),
+        placementTarget = placementTarget,
+        sizePreset = WidgetSizePreset.MEDIUM,
+      )
+    viewModelScope.launch {
+      preferencesRepository.addPlacedAppWidget(placed)
+      val targetPage =
+        if (placementTarget == WidgetPlacementTarget.TODAY) 0
+        else _uiState.value.heroHomePagerIndex
+      val targetLabel =
+        appContext.getString(
+          if (placementTarget == WidgetPlacementTarget.TODAY) R.string.widget_place_today
+          else R.string.widget_place_home,
+        )
+      _uiState.update {
+        it.copy(
+          activeOverlay = ActiveOverlay.HOME,
+          requestedHomePage = targetPage,
+        )
+      }
+      showToast(appContext.getString(R.string.widget_added_to_target, provider.widgetLabel, targetLabel))
+    }
+  }
+
+  fun resizeAppWidget(appWidgetId: Int, sizePreset: WidgetSizePreset) {
+    viewModelScope.launch {
+      preferencesRepository.updateAppWidgetSize(appWidgetId, sizePreset)
+    }
+  }
+
+  fun moveAppWidgetTarget(appWidgetId: Int, target: WidgetPlacementTarget) {
+    val item = _uiState.value.settings.placedAppWidgets.firstOrNull { it.appWidgetId == appWidgetId }
+    viewModelScope.launch {
+      preferencesRepository.updateAppWidgetTarget(appWidgetId, target)
+      val label = item?.label ?: "Widget"
+      showToast(
+        appContext.getString(
+          if (target == WidgetPlacementTarget.HOME) R.string.widget_moved_to_home
+          else R.string.widget_moved_to_today,
+          label,
+        ),
+      )
+    }
+  }
+
+  fun removePlacedAppWidget(appWidgetId: Int) {
+    appWidgetRepository.deleteWidgetId(appWidgetId)
+    viewModelScope.launch {
+      preferencesRepository.removePlacedAppWidget(appWidgetId)
+    }
+  }
+
+  fun setNotificationBadgeStyle(style: NotificationBadgeStyle) {
+    viewModelScope.launch { preferencesRepository.setNotificationBadgeStyle(style) }
+  }
+
+  fun setNotificationBadgeColor(color: NotificationBadgeColor) {
+    viewModelScope.launch { preferencesRepository.setNotificationBadgeColor(color) }
+  }
+
+  fun setNotificationBadgeSize(size: NotificationBadgeSize) {
+    viewModelScope.launch { preferencesRepository.setNotificationBadgeSize(size) }
+  }
+
+  fun setNotificationBadgePosition(position: NotificationBadgePosition) {
+    viewModelScope.launch { preferencesRepository.setNotificationBadgePosition(position) }
+  }
+
+  fun createNotificationListenerSettingsIntent(): Intent =
+    MonoNotificationListenerService.createSettingsIntent()
+
+  fun refreshIntegrationPermissions() {
+    viewModelScope.launch {
+      val hasCal = DeviceIntegrationsRepository.hasCalendarPermission(appContext)
+      val hasBt = DeviceIntegrationsRepository.hasBluetoothPermission(appContext)
+      val notifEnabled = MonoNotificationListenerService.isEnabled(appContext)
+      val events =
+        if (hasCal) DeviceIntegrationsRepository.loadUpcomingCalendarEvents(appContext, limit = 3)
+        else emptyList()
+      val btDevices =
+        if (hasBt) DeviceIntegrationsRepository.loadPairedBluetoothAccessories(appContext, limit = 2)
+        else emptyList()
+      _uiState.update { state ->
+        state.copy(
+          hasCalendarPermission = hasCal,
+          hasBluetoothPermission = hasBt,
+          isNotificationAccessEnabled = notifEnabled,
+          upcomingEvents = events,
+          bluetoothAccessories = btDevices,
+        )
+      }
+    }
+  }
+
+  fun onCalendarPermissionResult(granted: Boolean) {
+    refreshIntegrationPermissions()
+    if (!granted) {
+      showToast(appContext.getString(R.string.settings_calendar_access_off))
+    }
+  }
+
+  fun onBluetoothPermissionResult(granted: Boolean) {
+    refreshIntegrationPermissions()
+    if (!granted) {
+      showToast(appContext.getString(R.string.settings_bluetooth_access_off))
+    }
+  }
+
+  fun notifyWidgetBindCancelled() {
+    showToast(appContext.getString(R.string.widget_picker_bind_cancelled))
+  }
+
+  fun openCalendarApp() {
+    val intent =
+      Intent(Intent.ACTION_MAIN).apply {
+        addCategory(Intent.CATEGORY_APP_CALENDAR)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    val opened = runCatching { appContext.startActivity(intent) }.isSuccess
+    if (!opened) {
+      val fallback =
+        _uiState.value.allApps.firstOrNull {
+          it.searchKey.contains("calendar") || it.packageName.contains("calendar")
+        }
+      if (fallback != null) {
+        launchApp(fallback)
+      } else {
+        showToast(appContext.getString(R.string.msg_app_not_available, "Calendar"))
+      }
+    }
+  }
+
+  fun openVoiceRecorderApp() {
+    val installedRecorder =
+      _uiState.value.allApps.firstOrNull {
+        it.searchKey.contains("recorder") ||
+          it.searchKey.contains("voice memo") ||
+          it.packageName.contains("recorder")
+      }
+    if (installedRecorder != null) {
+      launchApp(installedRecorder)
+      return
+    }
+    val intent =
+      Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    val opened = runCatching { appContext.startActivity(intent) }.isSuccess
+    if (!opened) {
+      showToast(appContext.getString(R.string.msg_app_not_available, "Recorder"))
+    }
   }
 
   fun openSettings() {
@@ -781,6 +1551,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun openAppLibraryCategory(categoryName: String) {
+    _uiState.update {
+      it.copy(
+        expandedLibraryCategoryName = categoryName,
+        expandedFolderId = null,
+        contextMenu = null,
+        homeQuickAction = null,
+      )
+    }
+  }
+
+  fun closeAppLibraryCategory() {
+    _uiState.update { it.copy(expandedLibraryCategoryName = null) }
+  }
+
   fun returnHomeToHeroPage() {
     _uiState.update {
       it.copy(
@@ -791,6 +1576,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         contextMenu = null,
         homeQuickAction = null,
         expandedFolderId = null,
+        expandedLibraryCategoryName = null,
         folderPickerApp = null,
         requestedHomePage = it.heroHomePagerIndex,
       )
@@ -804,12 +1590,39 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   // --- Search ---
 
   fun updateSearchQuery(query: String) {
-    _uiState.update { it.copy(searchQuery = query) }
+    _uiState.update {
+      it.copy(
+        searchQuery = query,
+        pendingMonoAiFallbackQuery = null,
+      )
+    }
+  }
+
+  fun askMonoAiChat(prompt: String): Boolean {
+    val trimmed = prompt.trim()
+    if (trimmed.isEmpty()) return false
+    val launched =
+      appRepository.launchMonoAiChatWithPrompt(
+        packageName = MonoCompanionApps.MONO_AI_CHAT_PACKAGE,
+        prompt = trimmed,
+      )
+    if (launched) {
+      _uiState.update { it.copy(pendingMonoAiFallbackQuery = null) }
+      return true
+    }
+    _uiState.update { it.copy(pendingMonoAiFallbackQuery = trimmed) }
+    showToast(appContext.getString(R.string.spotlight_mono_ai_missing_toast))
+    return false
+  }
+
+  fun dismissMonoAiFallback() {
+    _uiState.update { it.copy(pendingMonoAiFallbackQuery = null) }
   }
 
   fun submitWebSearch(query: String = _uiState.value.searchQuery) {
     val trimmed = query.trim()
     if (trimmed.isEmpty()) return
+    _uiState.update { it.copy(pendingMonoAiFallbackQuery = null) }
     val launched = appRepository.searchWeb(trimmed)
     if (!launched) {
       showToast(appContext.getString(R.string.msg_no_browser))
@@ -1021,6 +1834,62 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     viewModelScope.launch { preferencesRepository.setBlurIntensity(intensity) }
   }
 
+  fun setBackdropOpacity(opacity: Float) {
+    viewModelScope.launch { preferencesRepository.setBackdropOpacity(opacity) }
+  }
+
+  fun setSpecularHighlightOpacity(opacity: Float) {
+    viewModelScope.launch { preferencesRepository.setSpecularHighlightOpacity(opacity) }
+  }
+
+  fun setDoubleTapAction(action: GestureAction) {
+    viewModelScope.launch { preferencesRepository.setDoubleTapAction(action) }
+  }
+
+  fun setSwipeUpAction(action: GestureAction) {
+    viewModelScope.launch { preferencesRepository.setSwipeUpAction(action) }
+  }
+
+  fun setDrawerSortMode(mode: DrawerSortMode) {
+    _uiState.update { state -> state.copy(settings = state.settings.copy(drawerSortMode = mode)) }
+    viewModelScope.launch { preferencesRepository.setDrawerSortMode(mode) }
+  }
+
+  fun resetGestureActions() {
+    viewModelScope.launch {
+      preferencesRepository.setDoubleTapAction(GestureAction.DEFAULT_DOUBLE_TAP)
+      preferencesRepository.setSwipeUpAction(GestureAction.DEFAULT_SWIPE_UP)
+    }
+  }
+
+  fun createAccessibilitySettingsIntent(): Intent =
+    LauncherAccessibilityService.createAccessibilitySettingsIntent()
+
+  fun performGestureAction(action: GestureAction, onOpenSearchSpotlight: () -> Unit) {
+    when (action) {
+      GestureAction.NONE -> Unit
+      GestureAction.OPEN_APP_DRAWER -> openDrawer(focusSearch = false)
+      GestureAction.OPEN_SEARCH -> onOpenSearchSpotlight()
+      GestureAction.OPEN_SETTINGS -> openSettings()
+      GestureAction.OPEN_CONTROL_SHEET -> openControlSheet()
+      GestureAction.EXPAND_NOTIFICATIONS -> {
+        if (!LauncherAccessibilityService.expandNotifications(appContext)) {
+          showToast(appContext.getString(R.string.gesture_service_prompt_toast))
+        }
+      }
+      GestureAction.LOCK_SCREEN -> {
+        if (!LauncherAccessibilityService.lockScreen()) {
+          showToast(appContext.getString(R.string.gesture_service_prompt_toast))
+        }
+      }
+      GestureAction.OPEN_RECENTS -> {
+        if (!LauncherAccessibilityService.openRecents()) {
+          showToast(appContext.getString(R.string.gesture_service_prompt_toast))
+        }
+      }
+    }
+  }
+
   fun setShowClockWidget(show: Boolean) {
     viewModelScope.launch { preferencesRepository.setShowClockWidget(show) }
   }
@@ -1183,16 +2052,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     dropAppIntoFolder(folderId, app, fromDock = app.packageName in _uiState.value.settings.dockPackages)
   }
 
-  fun renameFolder(folderId: String, newTitle: String) {
+  fun renameFolder(folderId: String, newTitle: String, announce: Boolean = false) {
+    val clean = newTitle.trim().ifEmpty { appContext.getString(R.string.folder_default_name) }.take(24)
     viewModelScope.launch {
-      preferencesRepository.renameFolder(folderId, newTitle)
+      preferencesRepository.renameFolder(folderId, clean)
+      if (announce) {
+        showToast(appContext.getString(R.string.msg_folder_renamed, clean))
+      }
     }
   }
 
   fun removeAppFromFolder(folderId: String, packageName: String) {
+    val appLabel = _uiState.value.appsByPackage[packageName]?.label ?: "App"
     viewModelScope.launch {
       preferencesRepository.removeAppFromFolder(folderId, packageName)
-      showToast(appContext.getString(R.string.msg_removed_from_folder))
+      showToast(appContext.getString(R.string.msg_removed_from_folder, appLabel))
     }
   }
 
@@ -1224,6 +2098,99 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       showToast(appContext.getString(R.string.msg_app_not_available, displayName))
     }
   }
+
+  // --- MonoOS 7 First-Time System Setup Wizard ---
+
+  fun setMonoOs7Language(language: String) {
+    _uiState.update { state ->
+      state.copy(settings = state.settings.copy(monoOs7Language = language))
+    }
+    viewModelScope.launch {
+      preferencesRepository.setMonoOs7Language(language)
+    }
+  }
+
+  fun setMonoOs7Region(region: String) {
+    _uiState.update { state ->
+      state.copy(settings = state.settings.copy(monoOs7Region = region))
+    }
+    viewModelScope.launch {
+      preferencesRepository.setMonoOs7Region(region)
+    }
+  }
+
+  fun completeMonoOs7Setup() {
+    _uiState.update { state ->
+      state.copy(
+        isMonoOs7SetupVisible = false,
+        isMonoOs7SetupReplay = false,
+        settings = state.settings.copy(hasCompletedMonoOs7Setup = true),
+      )
+    }
+    viewModelScope.launch {
+      preferencesRepository.setMonoOs7SetupCompleted(true)
+    }
+  }
+
+  fun replayMonoOs7Setup() {
+    _uiState.update { state ->
+      state.copy(
+        activeOverlay = ActiveOverlay.HOME,
+        contextMenu = null,
+        homeQuickAction = null,
+        expandedFolderId = null,
+        expandedLibraryCategoryName = null,
+        folderPickerApp = null,
+        isMonoOs7SetupVisible = true,
+        isMonoOs7SetupReplay = true,
+      )
+    }
+  }
+
+  fun dismissMonoOs7SetupReplay() {
+    _uiState.update { state ->
+      state.copy(
+        isMonoOs7SetupVisible = false,
+        isMonoOs7SetupReplay = false,
+      )
+    }
+  }
+
+  fun isMonoAiChatInstalled(): Boolean =
+    runCatching {
+      appContext.packageManager.getLaunchIntentForPackage(MonoCompanionApps.MONO_AI_CHAT_PACKAGE) != null
+    }.getOrDefault(false)
+
+  fun openWifiPanelShortcut() {
+    val launched =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        startSystemIntent(Intent(Settings.Panel.ACTION_WIFI))
+      } else {
+        false
+      }
+    if (!launched && !startSystemIntent(Intent(Settings.ACTION_WIFI_SETTINGS))) {
+      startSystemIntent(Intent(Settings.ACTION_SETTINGS))
+    }
+  }
+
+  fun openSecuritySettingsShortcut() {
+    if (!startSystemIntent(Intent(Settings.ACTION_SECURITY_SETTINGS))) {
+      startSystemIntent(Intent(Settings.ACTION_SETTINGS))
+    }
+  }
+
+  fun openLocationSettingsShortcut() {
+    if (!startSystemIntent(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))) {
+      startSystemIntent(Intent(Settings.ACTION_SETTINGS))
+    }
+  }
+
+  private fun startSystemIntent(intent: Intent): Boolean =
+    runCatching {
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      appContext.startActivity(intent)
+      true
+    }.getOrDefault(false)
 
   fun dismissToast() {
     _uiState.update { it.copy(toast = null) }

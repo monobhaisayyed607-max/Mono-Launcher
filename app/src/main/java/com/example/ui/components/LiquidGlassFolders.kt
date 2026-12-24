@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -8,7 +9,10 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +51,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -72,75 +76,152 @@ fun FolderPreviewTile(
   isMergeHighlighted: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  enableLiquidTouch: Boolean = true,
 ) {
   val glass = MonoGlass
   val preview = apps.take(4)
+  val interactionSource = remember { MutableInteractionSource() }
+  val isPressed by interactionSource.collectIsPressedAsState()
+  val isHovered by interactionSource.collectIsHoveredAsState()
+  val liquidTouchState = if (enableLiquidTouch) rememberLiquidTouchGlassState() else null
+  val scaleState =
+    animateFloatAsState(
+      targetValue =
+        when {
+          isPressed -> 0.88f
+          isMergeHighlighted -> 1.08f
+          isHovered -> 1.06f
+          else -> 1.0f
+        },
+      animationSpec = if (isPressed || !isHovered) MonoMotion.IconPressSpring else MonoMotion.IconHoverSpring,
+      label = "folder_tile_touch_scale",
+    )
+  val liftDpState =
+    animateFloatAsState(
+      targetValue =
+        when {
+          isPressed -> 1.5f
+          isHovered || isMergeHighlighted -> -2.0f
+          else -> 0f
+        },
+      animationSpec = if (isPressed || !isHovered) MonoMotion.IconPressSpring else MonoMotion.IconHoverSpring,
+      label = "folder_tile_touch_lift",
+    )
 
   Column(
     modifier =
       modifier
+        .graphicsLayer {
+          val s = scaleState.value
+          scaleX = s
+          scaleY = s
+          translationY = liftDpState.value * density
+        }
+        .hoverable(interactionSource)
         .clickable(
-          interactionSource = remember { MutableInteractionSource() },
-          indication = ripple(bounded = false, color = glass.accentCyan.copy(alpha = 0.2f)),
+          interactionSource = interactionSource,
+          indication = if (enableLiquidTouch) null else ripple(bounded = false, color = glass.accentCyan.copy(alpha = 0.2f)),
           onClick = onClick,
         )
         .testTag("home_folder_${folder.id}"),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.Center,
   ) {
+    val notifCounts = LocalNotificationCounts.current
+    val badgeConfig = LocalNotificationBadgeConfig.current
+    val folderUnreadCount =
+      remember(folder.packages, notifCounts) {
+        folder.packages.sumOf { notifCounts[it] ?: 0 }
+      }
     Box(
       modifier =
-        Modifier.size(iconSize)
-          .clip(DefaultIosSquircleShape)
-          .background(
-            if (isMergeHighlighted) {
-              Brush.linearGradient(
-                listOf(glass.accentCyan.copy(alpha = 0.36f), glass.accentViolet.copy(alpha = 0.34f)),
+        Modifier.size(iconSize).let { base ->
+          if (liquidTouchState != null) {
+            base
+              .liquidTouchPointerObserver(liquidTouchState)
+              .liquidTouchTiltTransform(
+                state = liquidTouchState,
+                scale = { 1f },
+                translationYDp = { 0f },
               )
-            } else if (glass.isDark) {
-              Brush.verticalGradient(
-                listOf(
-                  Color(0xFF0A1120).copy(alpha = 0.44f),
-                  Color(0xFF060B16).copy(alpha = 0.40f),
-                ),
+              .liquidTouchOuterGlow(
+                state = liquidTouchState,
+                glass = glass,
               )
-            } else {
-              Brush.linearGradient(listOf(Color.White.copy(alpha = 0.56f), Color.White.copy(alpha = 0.44f)))
-            },
-          )
-          .background(
-            Brush.verticalGradient(
-              0.0f to Color.White.copy(alpha = if (glass.isDark) 0.22f else 0.42f),
-              0.38f to Color.Transparent,
-            ),
-          )
-          .border(
-            width = if (isMergeHighlighted) 1.6.dp else 1.dp,
-            brush = glass.auroraBorderBrush,
-            shape = DefaultIosSquircleShape,
-          )
-          .padding(iconSize * 0.12f),
-      contentAlignment = Alignment.Center,
+          } else {
+            base
+          }
+        },
     ) {
-      val miniSize = iconSize * 0.32f
-      Column(verticalArrangement = Arrangement.spacedBy(iconSize * 0.06f)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(iconSize * 0.06f)) {
-          preview.getOrNull(0)?.let {
-            StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
-          } ?: Spacer(modifier = Modifier.size(miniSize))
-          preview.getOrNull(1)?.let {
-            StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
-          } ?: Spacer(modifier = Modifier.size(miniSize))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(iconSize * 0.06f)) {
-          preview.getOrNull(2)?.let {
-            StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
-          } ?: Spacer(modifier = Modifier.size(miniSize))
-          preview.getOrNull(3)?.let {
-            StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
-          } ?: Spacer(modifier = Modifier.size(miniSize))
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .clip(DefaultIosSquircleShape)
+            .background(
+              if (isMergeHighlighted) {
+                Brush.linearGradient(
+                  listOf(glass.accentCyan.copy(alpha = 0.36f), glass.accentViolet.copy(alpha = 0.34f)),
+                )
+              } else if (glass.isDark) {
+                Brush.verticalGradient(
+                  listOf(
+                    glass.glassElevatedFillColor,
+                    glass.glassFillColor,
+                  ),
+                )
+              } else {
+                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.56f), Color.White.copy(alpha = 0.44f)))
+              },
+            )
+            .background(
+              Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = if (glass.isDark) 0.10f else 0.42f),
+                0.38f to Color.Transparent,
+              ),
+            )
+            .let { base ->
+              if (liquidTouchState != null) {
+                base.liquidTouchGlassOverlay(
+                  state = liquidTouchState,
+                  glass = glass,
+                  shape = DefaultIosSquircleShape,
+                )
+              } else {
+                base
+              }
+            }
+            .border(
+              width = if (isMergeHighlighted) 1.6.dp else 1.dp,
+              brush = glass.auroraBorderBrush,
+              shape = DefaultIosSquircleShape,
+            )
+            .padding(iconSize * 0.12f),
+        contentAlignment = Alignment.Center,
+      ) {
+        val miniSize = iconSize * 0.32f
+        Column(verticalArrangement = Arrangement.spacedBy(iconSize * 0.06f)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(iconSize * 0.06f)) {
+            preview.getOrNull(0)?.let {
+              StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
+            } ?: Spacer(modifier = Modifier.size(miniSize))
+            preview.getOrNull(1)?.let {
+              StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
+            } ?: Spacer(modifier = Modifier.size(miniSize))
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(iconSize * 0.06f)) {
+            preview.getOrNull(2)?.let {
+              StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
+            } ?: Spacer(modifier = Modifier.size(miniSize))
+            preview.getOrNull(3)?.let {
+              StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
+            } ?: Spacer(modifier = Modifier.size(miniSize))
+          }
         }
       }
+      AnimatedNotificationBadge(
+        count = folderUnreadCount,
+        config = badgeConfig,
+      )
     }
     Spacer(modifier = Modifier.height(6.dp))
     Text(
@@ -152,195 +233,6 @@ fun FolderPreviewTile(
       textAlign = TextAlign.Center,
       modifier = Modifier.padding(horizontal = 2.dp),
     )
-  }
-}
-
-/**
- * Elastic spring-expanded 3x3 frosted glass folder card (stiffness = MediumLow, damping = 0.84f)
- * with inline editable title, launchable app grid, remove-from-folder badges, and Ungroup action.
- */
-@Composable
-fun ExpandedFolderOverlay(
-  folder: HomeFolder?,
-  apps: List<AppEntry>,
-  onDismiss: () -> Unit,
-  onLaunchApp: (AppEntry, Rect) -> Unit,
-  onRenameFolder: (folderId: String, newTitle: String) -> Unit,
-  onRemoveAppFromFolder: (folderId: String, packageName: String) -> Unit,
-  onDissolveFolder: (folderId: String) -> Unit,
-) {
-  val glass = MonoGlass
-
-  AnimatedVisibility(
-    visible = folder != null,
-    enter = fadeIn(MonoMotion.AppSpring),
-    exit = fadeOut(MonoMotion.AppSpring),
-  ) {
-    val active = folder ?: return@AnimatedVisibility
-    var draftTitle by remember(active.id) { mutableStateOf(active.title) }
-
-    Box(
-      modifier =
-        Modifier.fillMaxSize()
-          .background(glass.overlayScrimColor.copy(alpha = if (glass.isDark) 0.72f else 0.56f))
-          .clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            onClick = {
-              if (draftTitle.trim() != active.title) {
-                onRenameFolder(active.id, draftTitle)
-              }
-              onDismiss()
-            },
-          )
-          .testTag("expanded_folder_overlay"),
-      contentAlignment = Alignment.Center,
-    ) {
-      Column(
-        modifier =
-          Modifier.fillMaxWidth()
-            .widthIn(max = 360.dp)
-            .padding(horizontal = 24.dp)
-            .animateEnterExit(
-              enter = scaleIn(initialScale = 0.72f, animationSpec = MonoMotion.AppSpring),
-              exit = scaleOut(targetScale = 0.78f, animationSpec = MonoMotion.AppSpring),
-            )
-            .clickable(
-              interactionSource = remember { MutableInteractionSource() },
-              indication = null,
-              onClick = {},
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-      ) {
-        // Inline editable folder title above the 3x3 card.
-        Box(
-          modifier =
-            Modifier.clip(RoundedCornerShape(16.dp))
-              .background(
-                if (glass.isDark) Color.White.copy(alpha = 0.10f)
-                else Color.White.copy(alpha = 0.62f),
-              )
-              .border(0.75.dp, glass.subtleFrostBorderBrush, RoundedCornerShape(16.dp))
-              .padding(horizontal = 18.dp, vertical = 10.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          BasicTextField(
-            value = draftTitle,
-            onValueChange = { next ->
-              draftTitle = next.take(24)
-              onRenameFolder(active.id, draftTitle)
-            },
-            singleLine = true,
-            textStyle =
-              MaterialTheme.typography.headlineSmall.copy(
-                color = glass.textPrimary,
-                textAlign = TextAlign.Center,
-                fontWeight = FontWeight.Bold,
-              ),
-            cursorBrush = SolidColor(glass.accentCyan),
-            modifier = Modifier.testTag("folder_title_input"),
-          )
-        }
-
-        // Frosted 3x3 glass card.
-        LiquidGlassSurface(
-          shape = RoundedCornerShape(32.dp),
-          elevated = true,
-          strongAuroraBorder = true,
-          shadowElevation = 26.dp,
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-          ) {
-            apps.take(9).chunked(3).forEach { rowApps ->
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-              ) {
-                for (i in 0 until 3) {
-                  val app = rowApps.getOrNull(i)
-                  Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.Center,
-                  ) {
-                    if (app != null) {
-                      var bounds by remember { mutableStateOf(Rect.Zero) }
-                      Box {
-                        LauncherAppIconTile(
-                          app = app,
-                          iconSize = 58.dp,
-                          showLabel = true,
-                          enableLongClick = false,
-                          onClick = {
-                            onDismiss()
-                            onLaunchApp(app, bounds)
-                          },
-                          onLongClick = {},
-                          onBoundsChanged = { bounds = it },
-                        )
-                        // Subtle remove-from-folder chip at top-right.
-                        Box(
-                          modifier =
-                            Modifier.align(Alignment.TopEnd)
-                              .size(22.dp)
-                              .clip(CircleShape)
-                              .background(glass.destructiveColor.copy(alpha = 0.90f))
-                              .border(0.75.dp, Color.White.copy(alpha = 0.8f), CircleShape)
-                              .clickable { onRemoveAppFromFolder(active.id, app.packageName) },
-                          contentAlignment = Alignment.Center,
-                        ) {
-                          Icon(
-                            imageVector = Icons.Rounded.Remove,
-                            contentDescription = stringResource(R.string.folder_remove_app_cd, app.label),
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp),
-                          )
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            // Footer actions: Ungroup & Close
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                text = stringResource(R.string.folder_ungroup),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = glass.destructiveColor,
-                modifier =
-                  Modifier.clip(RoundedCornerShape(14.dp))
-                    .clickable { onDissolveFolder(active.id) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .testTag("folder_ungroup_button"),
-              )
-              Text(
-                text = stringResource(R.string.edit_mode_done),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = glass.accentCyan,
-                modifier =
-                  Modifier.clip(RoundedCornerShape(14.dp))
-                    .clickable {
-                      if (draftTitle.trim() != active.title) {
-                        onRenameFolder(active.id, draftTitle)
-                      }
-                      onDismiss()
-                    }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-              )
-            }
-          }
-        }
-      }
-    }
   }
 }
 

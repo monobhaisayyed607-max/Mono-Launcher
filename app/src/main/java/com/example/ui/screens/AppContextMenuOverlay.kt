@@ -77,8 +77,8 @@ fun AppContextMenuOverlay(
 
   AnimatedVisibility(
     visible = request != null,
-    enter = fadeIn(animationSpec = MonoMotion.SheetSpring),
-    exit = fadeOut(animationSpec = MonoMotion.SheetSpring),
+    enter = fadeIn(animationSpec = MonoMotion.SpotlightSpring),
+    exit = fadeOut(animationSpec = MonoMotion.SpotlightSpring),
   ) {
     val activeRequest = request ?: return@AnimatedVisibility
     val app = activeRequest.app
@@ -88,7 +88,7 @@ fun AppContextMenuOverlay(
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .background(glass.overlayScrimColor.copy(alpha = (glass.overlayScrimColor.alpha * 0.78f).coerceIn(0.24f, 0.62f)))
+          .background(glass.overlayScrimColor)
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
@@ -102,8 +102,8 @@ fun AppContextMenuOverlay(
             .widthIn(max = 320.dp)
             .padding(horizontal = 24.dp)
             .animateEnterExit(
-              enter = scaleIn(initialScale = 0.88f, animationSpec = MonoMotion.SheetSpring),
-              exit = scaleOut(targetScale = 0.92f, animationSpec = MonoMotion.SheetSpring),
+              enter = scaleIn(initialScale = 0.86f, animationSpec = MonoMotion.SpotlightSpring),
+              exit = scaleOut(targetScale = 0.90f, animationSpec = MonoMotion.SpotlightSpring),
             )
             .clickable(
               interactionSource = remember { MutableInteractionSource() },
@@ -114,9 +114,14 @@ fun AppContextMenuOverlay(
         shape = RoundedCornerShape(28.dp),
         elevated = true,
         strongAuroraBorder = true,
-        shadowElevation = 24.dp,
+        shadowElevation = 26.dp,
       ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .background(Color(0xFF0C121E).copy(alpha = 0.84f))
+              .padding(vertical = 10.dp),
+        ) {
           // App identity header.
           Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),

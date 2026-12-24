@@ -60,12 +60,29 @@ class AppRepository(private val context: Context) {
         }
 
       val seenPackages = HashSet<String>()
+      val seenPackageLabels = HashSet<String>()
+      val seenLabels = HashSet<String>()
+
+      val sortedResolved =
+        resolved.sortedBy { info ->
+          val pkg = info.activityInfo?.packageName.orEmpty().lowercase()
+          val flags = info.activityInfo?.applicationInfo?.flags ?: 0
+          val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
+          val isUpdated = (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+          when {
+            pkg.startsWith("com.google.android.") -> 0
+            !isSystem -> 1
+            isUpdated -> 2
+            else -> 3
+          }
+        }
+
       val apps =
-        resolved
+        sortedResolved
           .mapNotNull { info ->
             val activityInfo = info.activityInfo ?: return@mapNotNull null
             val packageName = activityInfo.packageName ?: return@mapNotNull null
-            if (packageName == selfPackage || !seenPackages.add(packageName)) {
+            if (packageName == selfPackage || packageName in seenPackages) {
               return@mapNotNull null
             }
 
@@ -75,6 +92,19 @@ class AppRepository(private val context: Context) {
                   packageName
                 }
               }
+            val normalizedLabel = normalizeAppLabel(label)
+            val pkgLabelKey = "$packageName::$normalizedLabel"
+            if (normalizedLabel.isNotEmpty() &&
+              (pkgLabelKey in seenPackageLabels || normalizedLabel in seenLabels)
+            ) {
+              return@mapNotNull null
+            }
+            seenPackages.add(packageName)
+            seenPackageLabels.add(pkgLabelKey)
+            if (normalizedLabel.isNotEmpty()) {
+              seenLabels.add(normalizedLabel)
+            }
+
             val appInfo = activityInfo.applicationInfo
             val flags = appInfo?.flags ?: 0
             val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
@@ -102,7 +132,7 @@ class AppRepository(private val context: Context) {
               packageName = packageName,
               activityName = activityInfo.name,
               label = label,
-              searchKey = label.lowercase(),
+              searchKey = normalizedLabel,
               icon = icon,
               isSystemApp = isSystem,
               canUninstall = canUninstall,
@@ -125,13 +155,15 @@ class AppRepository(private val context: Context) {
     allApps: List<AppEntry>,
     recentApps: List<AppEntry>,
   ): List<AppLibraryCategory> {
+    val dedupedAll = deduplicateApps(allApps)
+    val dedupedRecent = deduplicateApps(recentApps)
     val social = mutableListOf<AppEntry>()
     val entertainment = mutableListOf<AppEntry>()
     val games = mutableListOf<AppEntry>()
     val utilities = mutableListOf<AppEntry>()
     val productivity = mutableListOf<AppEntry>()
 
-    for (app in allApps) {
+    for (app in dedupedAll) {
       val pkg = app.packageName.lowercase()
       val lbl = app.searchKey
       val bucket =
@@ -147,14 +179,30 @@ class AppRepository(private val context: Context) {
     }
 
     return listOf(
-      AppLibraryCategory("Recent", recentApps.ifEmpty { allApps.take(8) }),
-      AppLibraryCategory("Social", social),
-      AppLibraryCategory("Entertainment", entertainment),
-      AppLibraryCategory("Games", games),
-      AppLibraryCategory("Utilities", utilities),
-      AppLibraryCategory("Productivity", productivity),
+      AppLibraryCategory("Recent", dedupedRecent.ifEmpty { dedupedAll.take(8) }),
+      AppLibraryCategory("Social", deduplicateApps(social)),
+      AppLibraryCategory("Entertainment", deduplicateApps(entertainment)),
+      AppLibraryCategory("Games", deduplicateApps(games)),
+      AppLibraryCategory("Utilities", deduplicateApps(utilities)),
+      AppLibraryCategory("Productivity", deduplicateApps(productivity)),
     ).filter { it.apps.isNotEmpty() }
   }
+
+  private fun deduplicateApps(apps: List<AppEntry>): List<AppEntry> {
+    val seenPackages = HashSet<String>()
+    val seenLabels = HashSet<String>()
+    return apps.filter { app ->
+      val key = normalizeAppLabel(app.searchKey.ifBlank { app.label })
+      seenPackages.add(app.packageName) && (key.isEmpty() || seenLabels.add(key))
+    }
+  }
+
+  private fun normalizeAppLabel(raw: String): String =
+    raw
+      .replace(Regex("[\\u200B-\\u200D\\uFEFF\\u00A0]"), " ")
+      .replace(Regex("\\s+"), " ")
+      .trim()
+      .lowercase()
 
   private fun isGameApp(category: Int, pkg: String, lbl: String): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && category == ApplicationInfo.CATEGORY_GAME) {
@@ -282,6 +330,113 @@ class AppRepository(private val context: Context) {
     }
 
     return selected.take(MonoCompanionApps.MAX_DOCK_ITEMS)
+  }
+
+  /**
+   * Selects up to [maxCount] installed apps for pre-populating the Home Screen grid out of the box,
+   * prioritizing flagship apps (Settings, Camera, Photos, Clock, Notes, Calculator, Music,
+   * Calendar, Chrome, WhatsApp, YouTube, Files, Mono AI Chat, etc.) without duplicating dock items.
+   */
+  fun pickDefaultHomePackages(
+    allApps: List<AppEntry>,
+    dockPackages: Collection<String>,
+    maxCount: Int = 20,
+  ): List<String> {
+    if (allApps.isEmpty()) return emptyList()
+    val excluded = dockPackages.toHashSet()
+    val installedByPackage = allApps.associateBy { it.packageName }
+    val selected = LinkedHashSet<String>()
+    val seenLabels = HashSet<String>()
+
+    fun tryAdd(pkg: String?) {
+      if (pkg == null || pkg in excluded || pkg in selected) return
+      val entry = installedByPackage[pkg] ?: return
+      val normLabel = entry.label.replace(Regex("\\s+"), " ").trim().lowercase()
+      if (normLabel.isEmpty() || seenLabels.add(normLabel)) {
+        selected.add(pkg)
+      }
+    }
+
+    val curatedSlots =
+      listOf(
+        listOf("com.android.settings", "com.samsung.android.settings") to listOf("settings"),
+        listOf(
+          "com.google.android.GoogleCamera",
+          "com.android.camera2",
+          "com.android.camera",
+          "com.sec.android.app.camera",
+          "com.oneplus.camera",
+        ) to listOf("camera"),
+        listOf(
+          "com.google.android.apps.photos",
+          "com.android.gallery3d",
+          "com.sec.android.gallery3d",
+          "com.oneplus.gallery",
+        ) to listOf("photos", "gallery"),
+        listOf(
+          "com.google.android.deskclock",
+          "com.android.deskclock",
+          "com.sec.android.app.clockpackage",
+        ) to listOf("clock", "alarm"),
+        listOf(
+          "com.google.android.keep",
+          "com.samsung.android.app.notes",
+          "com.miui.notes",
+          "com.oneplus.note",
+        ) to listOf("notes", "keep"),
+        listOf(
+          "com.google.android.calculator",
+          "com.android.calculator2",
+          "com.sec.android.app.popupcalculator",
+        ) to listOf("calculator"),
+        listOf(
+          "com.google.android.apps.youtube.music",
+          "com.spotify.music",
+          "com.sec.android.app.music",
+          "com.android.music",
+        ) to listOf("music", "spotify"),
+        listOf(
+          "com.google.android.calendar",
+          "com.android.calendar",
+          "com.samsung.android.calendar",
+        ) to listOf("calendar"),
+        listOf(
+          "com.android.chrome",
+          "com.google.android.apps.chrome",
+          "com.sec.android.app.sbrowser",
+          "org.mozilla.firefox",
+          "com.brave.browser",
+        ) to listOf("chrome", "browser"),
+        listOf("com.whatsapp", "com.whatsapp.w4b") to listOf("whatsapp"),
+        listOf("com.google.android.youtube") to listOf("youtube"),
+        listOf(
+          "com.google.android.apps.nbu.files",
+          "com.google.android.documentsui",
+          "com.android.documentsui",
+          "com.sec.android.app.myfiles",
+        ) to listOf("files", "my files"),
+        listOf(MonoCompanionApps.MONO_AI_CHAT_PACKAGE) to listOf("mono ai", "mono chat"),
+        listOf("com.google.android.gm") to listOf("gmail", "mail"),
+        listOf("com.google.android.apps.maps") to listOf("maps"),
+        listOf("com.android.vending") to listOf("play store", "store"),
+        listOf("com.google.android.contacts", "com.android.contacts") to listOf("contacts"),
+        listOf("com.google.android.apps.messaging", "com.android.mms") to listOf("messages", "messaging"),
+        listOf("com.google.android.dialer", "com.android.dialer") to listOf("phone", "dialer"),
+        listOf("com.google.android.apps.docs") to listOf("drive", "docs"),
+      )
+
+    for ((candidates, keywords) in curatedSlots) {
+      if (selected.size >= maxCount) break
+      tryAdd(findFirstPackage(installedByPackage, candidates, keywords))
+    }
+
+    // Fill any remaining slots with installed non-dock apps (alphabetical/natural order).
+    for (app in allApps) {
+      if (selected.size >= maxCount) break
+      tryAdd(app.packageName)
+    }
+
+    return selected.take(maxCount)
   }
 
   private fun findFirstPackage(
@@ -433,6 +588,43 @@ class AppRepository(private val context: Context) {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       }
     return safeStartActivity(webStoreIntent)
+  }
+
+  /**
+   * Launches the installed Mono AI Chat app with the user's typed or tapped prompt.
+   * First attempts an explicit `ACTION_SEND` (`text/plain`) carrying `Intent.EXTRA_TEXT`
+   * and prompt/query extras, then falls back to the package's main launch intent with the
+   * same extras. Returns `false` if Mono AI Chat is not installed so the caller can show
+   * a dark glass toast + web search fallback.
+   */
+  fun launchMonoAiChatWithPrompt(packageName: String, prompt: String): Boolean {
+    val cleanPrompt = prompt.trim()
+    val launchIntent = pm.getLaunchIntentForPackage(packageName) ?: return false
+
+    if (cleanPrompt.isNotEmpty()) {
+      val sendIntent =
+        Intent(Intent.ACTION_SEND).apply {
+          type = "text/plain"
+          `package` = packageName
+          putExtra(Intent.EXTRA_TEXT, cleanPrompt)
+          putExtra("query", cleanPrompt)
+          putExtra("prompt", cleanPrompt)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+      if (sendIntent.resolveActivity(pm) != null && safeStartActivity(sendIntent)) {
+        return true
+      }
+    }
+
+    launchIntent.apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      if (cleanPrompt.isNotEmpty()) {
+        putExtra(Intent.EXTRA_TEXT, cleanPrompt)
+        putExtra("query", cleanPrompt)
+        putExtra("prompt", cleanPrompt)
+      }
+    }
+    return safeStartActivity(launchIntent)
   }
 
   fun getVersionName(): String =

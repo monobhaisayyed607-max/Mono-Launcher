@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Build
@@ -38,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,11 +49,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -62,28 +67,38 @@ import com.example.data.PhotoCollageStore
 import com.example.model.ActiveOverlay
 import com.example.model.AppEntry
 import com.example.model.BackdropMode
+import com.example.model.ExternalWidgetProvider
 import com.example.model.MonoCompanionApps
+import com.example.model.WidgetPlacementTarget
 import com.example.ui.LauncherViewModel
 import com.example.ui.components.AmbientAuroraBackdrop
 import com.example.ui.components.AppLaunchMorphOverlay
 import com.example.ui.components.AppLaunchVisual
+import com.example.ui.components.ExpandedAppLibraryCategoryOverlay
 import com.example.ui.components.ExpandedFolderOverlay
+import com.example.ui.components.ExpandedQuickNotesEditor
 import com.example.ui.components.FolderPickerOverlay
 import com.example.ui.components.HomeQuickActionPillOverlay
 import com.example.ui.components.LiquidGlassSurface
+import com.example.ui.components.LocalNotificationBadgeConfig
+import com.example.ui.components.LocalNotificationBadgeStyle
+import com.example.ui.components.LocalNotificationCounts
+import com.example.ui.components.LocalQuickNotesActions
 import com.example.ui.components.MonoMotion
 import com.example.ui.components.OriginIslandHost
+import com.example.ui.components.QuickNotesActions
 import com.example.ui.components.WeatherCityPickerOverlay
 import com.example.ui.screens.AppContextMenuOverlay
 import com.example.ui.screens.AppDrawerOverlay
 import com.example.ui.screens.ControlSheetOverlay
 import com.example.ui.screens.HomeEditModeOverlay
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.MonoOs7SetupWizard
+import com.example.ui.screens.OriginWidgetPickerSheet
 import com.example.ui.screens.SearchSpotlightOverlay
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SystemStyleSheetOverlay
 import com.example.ui.screens.WallpapersSheetOverlay
-import com.example.ui.screens.WidgetPickerOverlay
 import com.example.ui.theme.MonoGlass
 import com.example.ui.theme.MonoLauncherTheme
 import kotlin.math.roundToInt
@@ -97,12 +112,15 @@ class MainActivity : ComponentActivity() {
   private var returnSignal by mutableIntStateOf(0)
   private var awaitingAppReturn: Boolean = false
   private var appliedBlurRadiusPx: Int = -1
+  private var pendingBindAppWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
+  private var pendingBindProvider: ExternalWidgetProvider? = null
+  private var pendingBindTarget: WidgetPlacementTarget = WidgetPlacementTarget.TODAY
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge(
-      statusBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-      navigationBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+      statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+      navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
     )
 
     setContent {
@@ -197,9 +215,7 @@ class MainActivity : ComponentActivity() {
             isSpotlightOpening = false
             isSpotlightSettledOpen = false
             spotlightProgress.animateTo(0f, animationSpec = MonoMotion.SpotlightSpring)
-            if (uiState.activeOverlay == ActiveOverlay.SEARCH_SPOTLIGHT) {
-              viewModel.closeSearchSpotlight()
-            }
+            viewModel.closeSearchSpotlight()
           }
         }
       }
@@ -208,50 +224,108 @@ class MainActivity : ComponentActivity() {
         themeMode = uiState.settings.themeMode,
         glassOpacity = uiState.settings.glassOpacity,
         blurIntensity = uiState.settings.blurIntensity,
+        backdropOpacity = uiState.settings.backdropOpacity,
+        specularHighlightOpacity = uiState.settings.specularHighlightOpacity,
         iconStyleMode = uiState.settings.iconStyleMode,
         iconStyleLock = uiState.settings.iconStyleLock,
       ) {
-        val glass = MonoGlass
+        val quickNoteVoiceLauncher =
+          rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult(),
+          ) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+              val spoken =
+                result.data
+                  ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                  ?.firstOrNull()
+                  ?.trim()
+                  .orEmpty()
+              if (spoken.isNotEmpty()) {
+                viewModel.appendVoiceTextToQuickNote(spoken)
+              }
+            }
+          }
 
-        // Sync transparent status & navigation bar icon polarity with active glass mode.
-        DisposableEffect(glass.isDark) {
-          enableEdgeToEdge(
-            statusBarStyle =
-              if (glass.isDark) {
-                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-              } else {
-                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-              },
-            navigationBarStyle =
-              if (glass.isDark) {
-                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-              } else {
-                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-              },
-          )
-          onDispose {}
+        val launchVoiceForQuickNotes: () -> Unit = {
+          val intent =
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+              putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+              )
+              putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+              putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.quick_notes_voice_prompt))
+            }
+          runCatching { quickNoteVoiceLauncher.launch(intent) }
+            .onFailure {
+              Toast.makeText(
+                this@MainActivity,
+                getString(R.string.spotlight_voice_unavailable),
+                Toast.LENGTH_SHORT,
+              ).show()
+            }
         }
 
-        // Apply cross-window blur strictly at discrete settled states (lightweight across 60/90/120Hz).
+        val quickNotesActions =
+          remember(viewModel, launchVoiceForQuickNotes) {
+            QuickNotesActions(
+              onUpdateContent = viewModel::updateActiveQuickNoteContent,
+              onUpdateTitle = viewModel::updateActiveQuickNoteTitle,
+              onSelectNote = viewModel::selectQuickNote,
+              onCycleNextNote = viewModel::cycleNextQuickNote,
+              onCreateNote = viewModel::createQuickNote,
+              onTogglePin = viewModel::togglePinQuickNote,
+              onDeleteNote = viewModel::deleteQuickNote,
+              onClearActive = viewModel::clearActiveQuickNote,
+              onUndoClear = viewModel::undoClearQuickNote,
+              onCopyActive = viewModel::copyActiveQuickNote,
+              onStartVoiceDictation = launchVoiceForQuickNotes,
+              onOpenExpandedEditor = viewModel::openQuickNotesEditor,
+              onCloseExpandedEditor = viewModel::closeQuickNotesEditor,
+            )
+          }
+
+        CompositionLocalProvider(
+          LocalNotificationCounts provides uiState.notificationCounts,
+          LocalNotificationBadgeStyle provides uiState.settings.notificationBadgeStyle,
+          LocalNotificationBadgeConfig provides uiState.settings.notificationBadgeConfig,
+          LocalQuickNotesActions provides quickNotesActions,
+        ) {
+        val glass = MonoGlass
+
+        // Defer cross-window blur mutations until after the initial SurfaceSyncGroup frame commits
+        // so WindowManager never stalls waiting on blur layers during startup or activity resume.
+        var isFirstFrameDrawn by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+          withFrameNanos { }
+          isFirstFrameDrawn = true
+        }
+
         val targetSettledBlurPx =
           when {
+            !isFirstFrameDrawn -> 0
             uiState.settings.backdropMode != BackdropMode.SYSTEM_WALLPAPER -> 0
+            uiState.activeOverlay == ActiveOverlay.SETTINGS ->
+              (uiState.settings.blurIntensity * 72f).roundToInt().coerceIn(0, 72)
             uiState.activeOverlay == ActiveOverlay.DRAWER ->
-              (uiState.settings.blurIntensity * 60f).roundToInt().coerceAtLeast(24)
-            uiState.activeOverlay == ActiveOverlay.SETTINGS ||
-              uiState.activeOverlay == ActiveOverlay.CONTROL_SHEET ||
+              (uiState.settings.blurIntensity * 64f).roundToInt().coerceIn(0, 64)
+            uiState.activeOverlay == ActiveOverlay.CONTROL_SHEET ||
               uiState.activeOverlay == ActiveOverlay.WALLPAPERS_SHEET ||
               uiState.activeOverlay == ActiveOverlay.SYSTEM_STYLE_SHEET ||
               uiState.activeOverlay == ActiveOverlay.WIDGET_PICKER ||
               uiState.isEditMode ||
               uiState.expandedFolderId != null ||
+              uiState.expandedLibraryCategoryName != null ||
               uiState.folderPickerApp != null ||
               isSpotlightSettledOpen ||
-              effectiveSpotlightProgress > 0.12f -> (uiState.settings.blurIntensity * 48f).roundToInt()
-            else -> (uiState.settings.blurIntensity * 22f).roundToInt()
+              effectiveSpotlightProgress > 0.12f ->
+                (uiState.settings.blurIntensity * 64f).roundToInt().coerceIn(0, 64)
+            else -> 0
           }
-        LaunchedEffect(targetSettledBlurPx) {
-          applyCrossWindowBlurIfChanged(targetSettledBlurPx)
+        LaunchedEffect(targetSettledBlurPx, isFirstFrameDrawn) {
+          if (isFirstFrameDrawn) {
+            applyCrossWindowBlurIfChanged(targetSettledBlurPx)
+          }
         }
 
         val roleLauncher =
@@ -300,6 +374,120 @@ class MainActivity : ComponentActivity() {
             }
           }
 
+        val calendarPermissionLauncher =
+          rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+          ) { granted ->
+            viewModel.onCalendarPermissionResult(granted)
+          }
+
+        val bluetoothPermissionLauncher =
+          rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+          ) { granted ->
+            viewModel.onBluetoothPermissionResult(granted)
+          }
+
+        val requestCalendarPermission: () -> Unit = {
+          calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+        }
+
+        val requestBluetoothPermission: () -> Unit = {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+          } else {
+            viewModel.onBluetoothPermissionResult(true)
+          }
+        }
+
+        val openNotificationAccessSettings: () -> Unit = {
+          runCatching { startActivity(viewModel.createNotificationListenerSettingsIntent()) }
+        }
+
+        val configureAppWidgetLauncher =
+          rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult(),
+          ) { result ->
+            val widgetId = pendingBindAppWidgetId
+            val provider = pendingBindProvider
+            val target = pendingBindTarget
+            pendingBindAppWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+            pendingBindProvider = null
+            if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID && provider != null) {
+              if (result.resultCode == Activity.RESULT_OK) {
+                viewModel.commitBoundAppWidget(widgetId, provider, target)
+              } else {
+                viewModel.appWidgetRepository.deleteWidgetId(widgetId)
+                viewModel.notifyWidgetBindCancelled()
+              }
+            }
+          }
+
+        val proceedAfterWidgetBound: (Int, ExternalWidgetProvider, WidgetPlacementTarget) -> Unit =
+          { widgetId, provider, target ->
+            val info = viewModel.appWidgetRepository.getAppWidgetInfo(widgetId) ?: provider.info
+            val configureComponent = info.configure
+            if (configureComponent != null) {
+              pendingBindAppWidgetId = widgetId
+              pendingBindProvider = provider
+              pendingBindTarget = target
+              val configIntent =
+                Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+                  component = configureComponent
+                  putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                }
+              runCatching { configureAppWidgetLauncher.launch(configIntent) }
+                .onFailure {
+                  pendingBindAppWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+                  pendingBindProvider = null
+                  viewModel.commitBoundAppWidget(widgetId, provider, target)
+                }
+            } else {
+              viewModel.commitBoundAppWidget(widgetId, provider, target)
+            }
+          }
+
+        val bindAppWidgetLauncher =
+          rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult(),
+          ) { result ->
+            val widgetId = pendingBindAppWidgetId
+            val provider = pendingBindProvider
+            val target = pendingBindTarget
+            pendingBindAppWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+            pendingBindProvider = null
+            if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID && provider != null) {
+              if (result.resultCode == Activity.RESULT_OK) {
+                proceedAfterWidgetBound(widgetId, provider, target)
+              } else {
+                viewModel.appWidgetRepository.deleteWidgetId(widgetId)
+                viewModel.notifyWidgetBindCancelled()
+              }
+            }
+          }
+
+        val requestAddExternalWidget: (ExternalWidgetProvider, WidgetPlacementTarget) -> Unit =
+          { provider, target ->
+            val widgetId = viewModel.appWidgetRepository.allocateWidgetId()
+            val bound = viewModel.appWidgetRepository.tryBindWidget(widgetId, provider.component)
+            if (bound) {
+              proceedAfterWidgetBound(widgetId, provider, target)
+            } else {
+              pendingBindAppWidgetId = widgetId
+              pendingBindProvider = provider
+              pendingBindTarget = target
+              val bindIntent =
+                viewModel.appWidgetRepository.createBindIntent(widgetId, provider.component)
+              runCatching { bindAppWidgetLauncher.launch(bindIntent) }
+                .onFailure {
+                  pendingBindAppWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+                  pendingBindProvider = null
+                  viewModel.appWidgetRepository.deleteWidgetId(widgetId)
+                  viewModel.notifyWidgetBindCancelled()
+                }
+            }
+          }
+
         val launchSystemVoiceInput: () -> Unit = {
           val intent =
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -344,7 +532,9 @@ class MainActivity : ComponentActivity() {
               }
             }
             uiState.weather.showCityPicker -> viewModel.closeWeatherCityPicker()
+            uiState.isQuickNotesEditorOpen -> viewModel.closeQuickNotesEditor()
             uiState.folderPickerApp != null -> viewModel.closeFolderPicker()
+            uiState.expandedLibraryCategoryName != null -> viewModel.closeAppLibraryCategory()
             uiState.expandedFolderId != null -> viewModel.closeExpandedFolder()
             uiState.homeQuickAction != null -> viewModel.dismissHomeQuickAction()
             uiState.contextMenu != null -> viewModel.dismissContextMenu()
@@ -372,7 +562,9 @@ class MainActivity : ComponentActivity() {
               uiState.activeOverlay == ActiveOverlay.WALLPAPERS_SHEET ||
               uiState.activeOverlay == ActiveOverlay.SYSTEM_STYLE_SHEET ||
               uiState.activeOverlay == ActiveOverlay.WIDGET_PICKER -> 0.40f
-            uiState.expandedFolderId != null || uiState.folderPickerApp != null -> 0.42f
+            uiState.expandedFolderId != null ||
+              uiState.expandedLibraryCategoryName != null ||
+              uiState.folderPickerApp != null -> 0.42f
             else -> 0f
           }
         val editModeProgress by
@@ -394,62 +586,94 @@ class MainActivity : ComponentActivity() {
         val launchBlurDp = MonoMotion.quantizedBlurDp(launchP, maxBlurDp = 14f)
         val isDrawerOpen = uiState.activeOverlay == ActiveOverlay.DRAWER
         val isSettingsOpen = uiState.activeOverlay == ActiveOverlay.SETTINGS
+        val isFolderOrCategoryOpen =
+          uiState.expandedFolderId != null || uiState.expandedLibraryCategoryName != null
         val backdropBlurDp =
           when {
             launchBlurDp > 0.dp -> launchBlurDp
-            isDrawerOpen -> (uiState.settings.blurIntensity * 20f).coerceAtLeast(10f).dp
+            isSettingsOpen -> (uiState.settings.blurIntensity * 22f).dp
+            isDrawerOpen -> (uiState.settings.blurIntensity * 22f).dp
+            isFolderOrCategoryOpen -> (uiState.settings.blurIntensity * 28f).dp
             effectiveSpotlightProgress > 0.08f ->
               MonoMotion.quantizedBlurDp(
                 rawProgress = effectiveSpotlightProgress.coerceIn(0f, 1f),
-                maxBlurDp = (uiState.settings.blurIntensity * 14f).coerceAtLeast(6f),
+                maxBlurDp = (uiState.settings.blurIntensity * 18f),
               )
             else -> 0.dp
           }
         val frostDimAlpha =
-          if (isDrawerOpen) (0.76f + uiState.settings.blurIntensity * 0.09f).coerceIn(0.75f, 0.85f)
-          else (depthProgress * 0.30f).coerceIn(0f, 0.38f)
+          when {
+            isDrawerOpen -> (uiState.settings.backdropOpacity * 0.90f).coerceIn(0.36f, 0.92f)
+            isFolderOrCategoryOpen -> (uiState.settings.backdropOpacity * 0.72f).coerceIn(0.32f, 0.74f)
+            else -> (depthProgress * 0.30f).coerceIn(0f, 0.38f)
+          }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
           val density = LocalDensity.current
           val containerWidthPx = with(density) { maxWidth.toPx() }
           val containerHeightPx = with(density) { maxHeight.toPx() }
 
+          // Cache hardware BlurEffect by integer pixel radius so graphicsLayer never rebuilds the
+          // modifier tree or allocates RenderEffect objects mid-frame on 60/90/120Hz displays.
+          val backdropBlurPx = with(density) { backdropBlurDp.toPx() }.roundToInt().coerceAtLeast(0)
+          val cachedBackdropBlurEffect =
+            remember(backdropBlurPx) {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdropBlurPx > 0) {
+                BlurEffect(
+                  radiusX = backdropBlurPx.toFloat(),
+                  radiusY = backdropBlurPx.toFloat(),
+                  edgeTreatment = TileMode.Decal,
+                )
+              } else {
+                null
+              }
+            }
+
           // Optional ambient aurora wallpaper (zooms gently out + softens behind Drawer or launching window).
           if (uiState.settings.backdropMode == BackdropMode.AMBIENT_AURORA) {
             AmbientAuroraBackdrop(
               modifier =
-                Modifier
-                  .graphicsLayer {
-                    scaleX = backdropScale
-                    scaleY = backdropScale
-                  }
-                  .let { mod -> if (backdropBlurDp > 0.dp) mod.blur(backdropBlurDp) else mod },
+                Modifier.graphicsLayer {
+                  scaleX = backdropScale
+                  scaleY = backdropScale
+                  renderEffect = cachedBackdropBlurEffect
+                },
             )
           }
 
           // Home canvas zooms out, blurs strongly, and hides cleanly behind App Drawer & Settings so zero widgets bleed through.
+          val homeCanvasAlphaTarget =
+            when {
+              isDrawerOpen || isSettingsOpen -> 0.06f
+              else -> lerp(1.0f, 0.72f, depthProgress) * lerp(1.0f, 0.0f, editModeProgress)
+            }
+          val homeCanvasAlpha by
+            animateFloatAsState(
+              targetValue = homeCanvasAlphaTarget,
+              animationSpec = MonoMotion.SpotlightSpring,
+              label = "home_canvas_alpha",
+            )
           Box(
             modifier =
               Modifier.fillMaxSize()
                 .graphicsLayer {
                   scaleX = homeScale
                   scaleY = homeScale
-                  alpha =
-                    when {
-                      isDrawerOpen || isSettingsOpen -> 0.06f
-                      else -> lerp(1.0f, 0.72f, depthProgress) * lerp(1.0f, 0.0f, editModeProgress)
-                    }
-                }
-                .let { mod -> if (backdropBlurDp > 0.dp) mod.blur(backdropBlurDp) else mod },
+                  alpha = homeCanvasAlpha
+                  renderEffect = cachedBackdropBlurEffect
+                },
           ) {
             HomeScreen(
               uiState = uiState,
+              appWidgetHost = viewModel.appWidgetRepository.appWidgetHost,
+              getAppWidgetInfo = viewModel.appWidgetRepository::getAppWidgetInfo,
               onLaunchApp = startElasticAppLaunch,
               onShowQuickAction = viewModel::showHomeQuickAction,
               onMoveWorkspaceItemBetweenPages = viewModel::moveWorkspaceItemBetweenPages,
               onMergeAppsIntoFolder = viewModel::mergeAppsIntoFolder,
               onDropAppIntoFolder = viewModel::dropAppIntoFolder,
               onOpenFolder = viewModel::openExpandedFolder,
+              onExpandAppLibraryCategory = viewModel::openAppLibraryCategory,
               onPickCollagePhotos = {
                 photoPickerLauncher.launch(
                   PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -475,11 +699,38 @@ class MainActivity : ComponentActivity() {
                 isSpotlightOpening = false
                 isSpotlightSettledOpen = false
               },
-              onSearchDragEnd = {
-                snapSpotlightTo(effectiveSpotlightProgress > 0.18f)
+              onSearchDragEnd = { velocityY ->
+                snapSpotlightTo(effectiveSpotlightProgress > 0.12f || velocityY > 420f)
               },
               onOpenDrawer = { focus -> viewModel.openDrawer(focusSearch = focus) },
+              onTriggerDoubleTapGesture = {
+                viewModel.performGestureAction(
+                  action = uiState.settings.doubleTapAction,
+                  onOpenSearchSpotlight = { snapSpotlightTo(true) },
+                )
+              },
+              onTriggerSwipeUpGesture = {
+                viewModel.performGestureAction(
+                  action = uiState.settings.swipeUpAction,
+                  onOpenSearchSpotlight = { snapSpotlightTo(true) },
+                )
+              },
               onOpenSettings = viewModel::openSettings,
+              onOpenWidgetPicker = viewModel::openWidgetPicker,
+              onToggleTodayStackCard = viewModel::toggleTodayStackCard,
+              onMoveTodayStackCard = viewModel::moveTodayStackCard,
+              onRemoveBuiltInWidget = viewModel::removeBuiltInWidget,
+              onResizeBuiltInWidget = viewModel::resizeBuiltInWidget,
+              onMoveBuiltInWidget = viewModel::moveBuiltInWidgetTarget,
+              onUpdateBuiltInNote = viewModel::updateBuiltInNoteText,
+              onRemoveAppWidget = viewModel::removePlacedAppWidget,
+              onResizeAppWidget = viewModel::resizeAppWidget,
+              onMoveAppWidget = viewModel::moveAppWidgetTarget,
+              onOpenCalendar = viewModel::openCalendarApp,
+              onRequestCalendarPermission = requestCalendarPermission,
+              onRequestBluetoothPermission = requestBluetoothPermission,
+              onRequestNotificationAccess = openNotificationAccessSettings,
+              onOpenRecorder = viewModel::openVoiceRecorderApp,
               onEnterEditMode = viewModel::enterEditMode,
               onCurrentPageChanged = { currentHomePage = it },
               onRefreshWeather = { viewModel.refreshWeather() },
@@ -489,6 +740,8 @@ class MainActivity : ComponentActivity() {
               },
               onRequestHealthPermission = requestActivityPermission,
               onToggleMediaPlayback = viewModel::toggleMediaPlayback,
+              onSkipNext = viewModel::skipMediaNext,
+              onSkipPrevious = viewModel::skipMediaPrevious,
               onOpenOriginIsland = viewModel::expandOriginIsland,
               onRequestedPageHandled = viewModel::consumeRequestedHomePage,
             )
@@ -525,6 +778,7 @@ class MainActivity : ComponentActivity() {
             uiState.activeOverlay == ActiveOverlay.HOME &&
               !uiState.isEditMode &&
               uiState.expandedFolderId == null &&
+              uiState.expandedLibraryCategoryName == null &&
               uiState.folderPickerApp == null &&
               effectiveSpotlightProgress <= 0.04f &&
               launchP <= 0.08f
@@ -547,6 +801,12 @@ class MainActivity : ComponentActivity() {
             onToggleTimerPause = viewModel::toggleFocusTimerPause,
             onResetTimer = viewModel::resetFocusTimer,
             onToggleMediaPlayback = viewModel::toggleMediaPlayback,
+            quickActions = uiState.settings.originQuickActions,
+            quickActionState = uiState.quickActionState,
+            onPerformQuickAction = viewModel::performOriginQuickAction,
+            onToggleQuickActionVisibility = viewModel::toggleOriginQuickActionVisibility,
+            onMoveQuickAction = viewModel::moveOriginQuickAction,
+            onResetQuickActions = viewModel::resetOriginQuickActions,
           )
 
           // Super-fast iOS 27 swipe-down "Search or Ask" frosted glass overlay.
@@ -557,6 +817,12 @@ class MainActivity : ComponentActivity() {
             uiState = uiState,
             onQueryChange = viewModel::updateSearchQuery,
             onVoiceSearchClick = launchSystemVoiceInput,
+            onAskMonoAi = { prompt ->
+              if (viewModel.askMonoAiChat(prompt)) {
+                snapSpotlightTo(false)
+              }
+            },
+            onDismissMonoAiFallback = viewModel::dismissMonoAiFallback,
             onWebSearch = { query ->
               viewModel.submitWebSearch(query)
               snapSpotlightTo(false)
@@ -579,16 +845,20 @@ class MainActivity : ComponentActivity() {
               isSpotlightOpening = false
               isSpotlightSettledOpen = false
             },
-            onDismissDragEnd = {
-              snapSpotlightTo(effectiveSpotlightProgress > 0.74f)
+            onDismissDragEnd = { velocityY ->
+              snapSpotlightTo(effectiveSpotlightProgress > 0.78f && velocityY > -420f)
             },
-            onClose = { snapSpotlightTo(false) },
+            onClose = {
+              viewModel.dismissMonoAiFallback()
+              snapSpotlightTo(false)
+            },
           )
 
           AppDrawerOverlay(
             visible = uiState.activeOverlay == ActiveOverlay.DRAWER,
             uiState = uiState,
             onSelectTab = viewModel::selectDrawerTab,
+            onSelectSortMode = viewModel::setDrawerSortMode,
             onQueryChange = viewModel::updateSearchQuery,
             onWebSearch = viewModel::submitWebSearch,
             onLaunchApp = startElasticAppLaunch,
@@ -634,7 +904,29 @@ class MainActivity : ComponentActivity() {
             onIconSizeChange = viewModel::setIconSizeDp,
             onGlassOpacityChange = viewModel::setGlassOpacity,
             onBlurIntensityChange = viewModel::setBlurIntensity,
+            onBackdropOpacityChange = viewModel::setBackdropOpacity,
+            onSpecularHighlightOpacityChange = viewModel::setSpecularHighlightOpacity,
+            onSelectDoubleTapAction = viewModel::setDoubleTapAction,
+            onSelectSwipeUpAction = viewModel::setSwipeUpAction,
+            onResetGestureActions = viewModel::resetGestureActions,
+            onOpenAccessibilitySettings = {
+              runCatching { startActivity(viewModel.createAccessibilitySettingsIntent()) }
+            },
+            onSelectNotificationBadgeStyle = viewModel::setNotificationBadgeStyle,
+            onSelectNotificationBadgeColor = viewModel::setNotificationBadgeColor,
+            onSelectNotificationBadgeSize = viewModel::setNotificationBadgeSize,
+            onSelectNotificationBadgePosition = viewModel::setNotificationBadgePosition,
+            onOpenNotificationAccessSettings = openNotificationAccessSettings,
+            onRequestCalendarPermission = requestCalendarPermission,
+            onRequestBluetoothPermission = requestBluetoothPermission,
+            onPerformOriginQuickAction = viewModel::performOriginQuickAction,
+            onToggleOriginQuickActionVisibility = viewModel::toggleOriginQuickActionVisibility,
+            onMoveOriginQuickAction = viewModel::moveOriginQuickAction,
+            onResetOriginQuickActions = viewModel::resetOriginQuickActions,
+            onOpenDndAccessSettings = viewModel::openDndAccessSettings,
+            onOpenWriteSettingsScreen = viewModel::openWriteSettingsScreen,
             onOpenCompanionApp = viewModel::openCompanionApp,
+            onReplayMonoOs7Setup = viewModel::replayMonoOs7Setup,
           )
 
           ControlSheetOverlay(
@@ -671,25 +963,17 @@ class MainActivity : ComponentActivity() {
             onBlurIntensityChange = viewModel::setBlurIntensity,
           )
 
-          WidgetPickerOverlay(
+          OriginWidgetPickerSheet(
             visible = uiState.activeOverlay == ActiveOverlay.WIDGET_PICKER,
             uiState = uiState,
             onDismiss = viewModel::closeWidgetPicker,
-            onToggleClock = viewModel::setShowClockWidget,
-            onToggleBattery = viewModel::setShowBatteryWidget,
-            onToggleQuickStats = viewModel::setShowQuickStatsWidget,
-            onToggleHealth = { enable ->
-              if (enable && uiState.health.hasSensor && !uiState.health.permissionGranted) {
-                requestActivityPermission()
-              } else {
-                viewModel.setShowHealthWidget(enable)
-              }
+            onSwitchToApps = {
+              viewModel.closeWidgetPicker()
+              viewModel.openDrawer(focusSearch = false)
             },
-            onToggleMusic = viewModel::setShowMusicWidget,
-            onSelectWeatherPlacement = { placement ->
-              viewModel.setWeatherPlacement(placement, announceMove = false)
-            },
-            onSelectWeatherSize = viewModel::setWeatherWidgetSize,
+            onAddBuiltInWidget = viewModel::addBuiltInWidget,
+            onAddExternalWidget = requestAddExternalWidget,
+            onLoadExternalPreview = viewModel::loadExternalWidgetPreview,
           )
 
           WeatherCityPickerOverlay(
@@ -716,16 +1000,50 @@ class MainActivity : ComponentActivity() {
           val expandedFolder = uiState.expandedFolderId?.let { uiState.foldersById[it] }
           val expandedFolderApps =
             remember(expandedFolder, uiState.appsByPackage) {
-              expandedFolder?.packages?.mapNotNull { uiState.appsByPackage[it] }.orEmpty()
+              val seenPkgs = HashSet<String>()
+              val seenLabels = HashSet<String>()
+              expandedFolder?.packages
+                ?.mapNotNull { uiState.appsByPackage[it] }
+                ?.filter { app ->
+                  val normLabel =
+                    app.label
+                      .replace(Regex("[\\u200B-\\u200D\\uFEFF\\u00A0]"), " ")
+                      .replace(Regex("\\s+"), " ")
+                      .trim()
+                      .lowercase()
+                  seenPkgs.add(app.packageName) && (normLabel.isEmpty() || seenLabels.add(normLabel))
+                }
+                .orEmpty()
             }
           ExpandedFolderOverlay(
             folder = expandedFolder,
             apps = expandedFolderApps,
+            allApps = uiState.allApps,
             onDismiss = viewModel::closeExpandedFolder,
             onLaunchApp = startElasticAppLaunch,
             onRenameFolder = viewModel::renameFolder,
             onRemoveAppFromFolder = viewModel::removeAppFromFolder,
             onDissolveFolder = viewModel::dissolveFolder,
+            onAddAppToFolder = { folderId, app ->
+              viewModel.dropAppIntoFolder(
+                folderId = folderId,
+                app = app,
+                fromDock = app.packageName in uiState.settings.dockPackages,
+              )
+            },
+          )
+
+          // Root-level expanded App Library category sheet (e.g. Social) over dense blurred backdrop.
+          val expandedLibraryCategory =
+            remember(uiState.expandedLibraryCategoryName, uiState.appLibraryCategories) {
+              uiState.expandedLibraryCategoryName?.let { name ->
+                uiState.appLibraryCategories.firstOrNull { it.name == name }
+              }
+            }
+          ExpandedAppLibraryCategoryOverlay(
+            category = expandedLibraryCategory,
+            onDismiss = viewModel::closeAppLibraryCategory,
+            onLaunchApp = startElasticAppLaunch,
           )
 
           // Folder picker dialog launched from the Quick Action Pill ("Folder").
@@ -757,6 +1075,38 @@ class MainActivity : ComponentActivity() {
             containerHeightPx = containerHeightPx,
           )
 
+          // Full-screen frosted Dark 3D Liquid Glass Quick Notes editor.
+          ExpandedQuickNotesEditor(
+            visible = uiState.isQuickNotesEditorOpen,
+            state = uiState.quickNotesState,
+            actions = quickNotesActions,
+          )
+
+          // Full-colour iOS-inspired 9-step MonoOS 7 First-Time System Setup Wizard.
+          val isMonoAiInstalled =
+            remember(uiState.allApps) { viewModel.isMonoAiChatInstalled() }
+          MonoOs7SetupWizard(
+            visible = uiState.isMonoOs7SetupVisible,
+            isReplay = uiState.isMonoOs7SetupReplay,
+            selectedLanguage = uiState.settings.monoOs7Language,
+            selectedRegion = uiState.settings.monoOs7Region,
+            quickActionState = uiState.quickActionState,
+            isMonoAiInstalled = isMonoAiInstalled,
+            onSelectLanguage = viewModel::setMonoOs7Language,
+            onSelectRegion = viewModel::setMonoOs7Region,
+            onOpenWifiPanel = viewModel::openWifiPanelShortcut,
+            onOpenSecuritySettings = viewModel::openSecuritySettingsShortcut,
+            onOpenLocationSettings = viewModel::openLocationSettingsShortcut,
+            onConnectMonoAi = {
+              viewModel.openCompanionApp(
+                packageName = MonoCompanionApps.MONO_AI_CHAT_PACKAGE,
+                displayName = "Mono AI Chat",
+              )
+            },
+            onCompleteSetup = viewModel::completeMonoOs7Setup,
+            onDismissReplay = viewModel::dismissMonoOs7SetupReplay,
+          )
+
           // Frosted feedback toast pill.
           FrostedToastHost(
             message = uiState.toast?.message,
@@ -765,6 +1115,7 @@ class MainActivity : ComponentActivity() {
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(bottom = 112.dp, start = 24.dp, end = 24.dp),
           )
+        }
         }
       }
     }
@@ -781,6 +1132,16 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onStart() {
+    super.onStart()
+    viewModel.onWidgetHostStart()
+  }
+
+  override fun onStop() {
+    viewModel.onWidgetHostStop()
+    super.onStop()
+  }
+
   override fun onResume() {
     super.onResume()
     viewModel.refreshClockAndStatus()
@@ -792,16 +1153,24 @@ class MainActivity : ComponentActivity() {
 
   private fun applyCrossWindowBlurIfChanged(radiusPx: Int) {
     if (appliedBlurRadiusPx == radiusPx) return
-    appliedBlurRadiusPx = radiusPx
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    val decor = window.decorView
+    decor.post {
+      if (isFinishing || isDestroyed || !decor.isAttachedToWindow) return@post
+      if (appliedBlurRadiusPx == radiusPx) return@post
       val blurEnabled =
         runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
-      if (blurEnabled) {
-        if (radiusPx > 0) {
+      if (!blurEnabled) return@post
+      appliedBlurRadiusPx = radiusPx
+      val hasFlag = (window.attributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0
+      if (radiusPx > 0) {
+        if (!hasFlag) {
           window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-          window.setBackgroundBlurRadius(radiusPx)
-        } else {
-          window.setBackgroundBlurRadius(0)
+        }
+        window.setBackgroundBlurRadius(radiusPx)
+      } else {
+        window.setBackgroundBlurRadius(0)
+        if (hasFlag) {
           window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
         }
       }

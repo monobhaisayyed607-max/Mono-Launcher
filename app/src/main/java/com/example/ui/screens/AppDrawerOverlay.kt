@@ -63,8 +63,10 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -73,6 +75,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -118,6 +121,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import kotlin.math.roundToInt
 import com.example.R
 import com.example.model.AppEntry
+import com.example.model.DrawerSortMode
 import com.example.model.DrawerTab
 import com.example.model.LauncherUiState
 import com.example.model.WeatherPlacement
@@ -139,6 +143,7 @@ fun AppDrawerOverlay(
   visible: Boolean,
   uiState: LauncherUiState,
   onSelectTab: (DrawerTab) -> Unit,
+  onSelectSortMode: (DrawerSortMode) -> Unit,
   onQueryChange: (String) -> Unit,
   onWebSearch: (String) -> Unit,
   onLaunchApp: (AppEntry, Rect) -> Unit,
@@ -175,16 +180,16 @@ fun AppDrawerOverlay(
   AnimatedVisibility(
     visible = visible,
     enter =
-      fadeIn(animationSpec = MonoMotion.AppSpring) +
+      fadeIn(animationSpec = MonoMotion.SpotlightSpring) +
         slideInVertically(
-          initialOffsetY = { (it * 0.20f).toInt() },
-          animationSpec = MonoMotion.SheetSlideSpring,
+          initialOffsetY = { (it * 0.16f).toInt() },
+          animationSpec = MonoMotion.SpotlightSlideSpring,
         ),
     exit =
-      fadeOut(animationSpec = MonoMotion.AppSpring) +
+      fadeOut(animationSpec = MonoMotion.SpotlightSpring) +
         slideOutVertically(
-          targetOffsetY = { (it * 0.22f).toInt() },
-          animationSpec = MonoMotion.SheetSlideSpring,
+          targetOffsetY = { (it * 0.18f).toInt() },
+          animationSpec = MonoMotion.SpotlightSlideSpring,
         ),
   ) {
     val haptics = LocalHapticFeedback.current
@@ -193,6 +198,10 @@ fun AppDrawerOverlay(
     val overscrollScope = rememberCoroutineScope()
     val overscrollOffsetY = remember { Animatable(0f) }
     val drawerDragY = remember { Animatable(0f) }
+    var liveOverscrollY by remember { mutableFloatStateOf(0f) }
+    var liveDrawerDragY by remember { mutableFloatStateOf(0f) }
+    var settleOverscrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var settleDrawerDragJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val dismissThresholdPx = with(density) { 128.dp.toPx() }
     val isScrolledDown =
       remember {
@@ -203,17 +212,25 @@ fun AppDrawerOverlay(
 
     // Reset drawer pull offset whenever drawer opens cleanly.
     LaunchedEffect(visible) {
-      if (visible) drawerDragY.snapTo(0f)
+      if (visible) {
+        settleDrawerDragJob?.cancel()
+        settleOverscrollJob?.cancel()
+        liveDrawerDragY = 0f
+        liveOverscrollY = 0f
+        drawerDragY.snapTo(0f)
+        overscrollOffsetY.snapTo(0f)
+      }
     }
 
     val elasticNestedScroll =
       remember {
         object : NestedScrollConnection {
           override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (source == NestedScrollSource.UserInput && drawerDragY.value > 0f && available.y < 0f) {
-              val next = (drawerDragY.value + available.y).coerceAtLeast(0f)
-              val consumedY = next - drawerDragY.value
-              overscrollScope.launch { drawerDragY.snapTo(next) }
+            if (source == NestedScrollSource.UserInput && liveDrawerDragY > 0f && available.y < 0f) {
+              settleDrawerDragJob?.cancel()
+              val next = (liveDrawerDragY + available.y).coerceAtLeast(0f)
+              val consumedY = next - liveDrawerDragY
+              liveDrawerDragY = next
               return Offset(0f, consumedY)
             }
             return Offset.Zero
@@ -227,44 +244,66 @@ fun AppDrawerOverlay(
             if (source == NestedScrollSource.UserInput && available.y != 0f) {
               val atTop =
                 gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
-              if (available.y > 0f && (atTop || drawerDragY.value > 0f)) {
-                // Pull entire drawer downward smoothly to reveal Home Screen!
-                val next = (drawerDragY.value + available.y * 0.85f).coerceAtLeast(0f)
-                overscrollScope.launch { drawerDragY.snapTo(next) }
+              if (available.y > 0f && (atTop || liveDrawerDragY > 0f)) {
+                // Pull entire drawer downward smoothly to reveal Home Screen (zero coroutine churn).
+                settleDrawerDragJob?.cancel()
+                liveDrawerDragY = (liveDrawerDragY + available.y * 0.85f).coerceAtLeast(0f)
                 return Offset(0f, available.y)
               }
-              val damped = (overscrollOffsetY.value + available.y * 0.28f).coerceIn(-120f, 120f)
-              overscrollScope.launch { overscrollOffsetY.snapTo(damped) }
+              settleOverscrollJob?.cancel()
+              liveOverscrollY = (liveOverscrollY + available.y * 0.28f).coerceIn(-120f, 120f)
               return Offset(0f, available.y * 0.5f)
             }
             return Offset.Zero
           }
 
           override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-            if (drawerDragY.value > dismissThresholdPx || (drawerDragY.value > 44f && available.y > 1400f)) {
+            val currentDrag = liveDrawerDragY
+            if (currentDrag > dismissThresholdPx || (currentDrag > 44f && available.y > 1400f)) {
               keyboardController?.hide()
               onClose()
+              liveDrawerDragY = 0f
+              liveOverscrollY = 0f
               drawerDragY.snapTo(0f)
               return available
             }
-            if (drawerDragY.value > 0f) {
-              drawerDragY.animateTo(
-                targetValue = 0f,
-                animationSpec = MonoMotion.AppSpring,
-              )
+            if (currentDrag > 0f) {
+              settleDrawerDragJob?.cancel()
+              settleDrawerDragJob =
+                overscrollScope.launch {
+                  drawerDragY.snapTo(currentDrag)
+                  drawerDragY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = MonoMotion.AppSpring,
+                  ) {
+                    liveDrawerDragY = value
+                  }
+                  liveDrawerDragY = 0f
+                }
             }
-            if (overscrollOffsetY.value != 0f) {
-              overscrollOffsetY.animateTo(
-                targetValue = 0f,
-                initialVelocity = (available.y * 0.14f).coerceIn(-900f, 900f),
-                animationSpec = MonoMotion.AppSpring,
-              )
+            val currentOverscroll = liveOverscrollY
+            if (currentOverscroll != 0f) {
+              settleOverscrollJob?.cancel()
+              settleOverscrollJob =
+                overscrollScope.launch {
+                  overscrollOffsetY.snapTo(currentOverscroll)
+                  overscrollOffsetY.animateTo(
+                    targetValue = 0f,
+                    initialVelocity = (available.y * 0.14f).coerceIn(-900f, 900f),
+                    animationSpec = MonoMotion.AppSpring,
+                  ) {
+                    liveOverscrollY = value
+                  }
+                  liveOverscrollY = 0f
+                }
             }
             return super.onPostFling(consumed, available)
           }
         }
       }
     val filteredApps = uiState.filteredDrawerApps
+    val sortMode = uiState.settings.drawerSortMode
+    val isAlphabeticalSort = sortMode == DrawerSortMode.ALPHABETICAL
     val trimmedQuery = uiState.searchQuery.trim()
     val columns = uiState.settings.gridPreset.columns
 
@@ -290,16 +329,15 @@ fun AppDrawerOverlay(
     var scrubbingLetter by remember { mutableStateOf<Char?>(null) }
     var scrubbingFraction by remember { mutableFloatStateOf(0f) }
 
-    val drawerSmokedAlpha = (0.76f + glass.blurIntensity * 0.09f).coerceIn(0.75f, 0.85f)
     Box(
       modifier =
         Modifier.fillMaxSize()
           .graphicsLayer {
-            val drag = drawerDragY.value
+            val drag = liveDrawerDragY
             val dim = (1f - (drag / (dismissThresholdPx * 3.2f))).coerceIn(0.45f, 1f)
             alpha = dim
           }
-          .background(Color(0xFF050A14).copy(alpha = drawerSmokedAlpha))
+          .background(glass.overlayScrimColor)
           .background(
             Brush.verticalGradient(
               colors =
@@ -316,8 +354,8 @@ fun AppDrawerOverlay(
         modifier =
           Modifier.fillMaxSize()
             .graphicsLayer {
-              translationY = drawerDragY.value
-              val shrink = (1f - (drawerDragY.value / (dismissThresholdPx * 10f))).coerceIn(0.92f, 1f)
+              translationY = liveDrawerDragY
+              val shrink = (1f - (liveDrawerDragY / (dismissThresholdPx * 10f))).coerceIn(0.92f, 1f)
               scaleX = shrink
               scaleY = shrink
             }
@@ -529,18 +567,33 @@ fun AppDrawerOverlay(
                 }
               }
 
-              Spacer(modifier = Modifier.height(8.dp))
+              Spacer(modifier = Modifier.height(6.dp))
 
-              // Hairline frost divider fading in smoothly when icons scroll beneath the pinned header.
-              if (isScrolledDown.value) {
-                Box(
-                  modifier =
-                    Modifier.fillMaxWidth()
-                      .height(0.8.dp)
-                      .padding(horizontal = 20.dp)
-                      .background(glass.dividerColor),
-                )
-              }
+              // Sleek Dark 3D Liquid Glass sort selector (Alphabetical A–Z vs Most Used).
+              DrawerSortBar(
+                selectedMode = sortMode,
+                onSelectMode = { mode ->
+                  if (mode != sortMode) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    scrubbingLetter = null
+                    onSelectSortMode(mode)
+                    overscrollScope.launch { gridState.animateScrollToItem(0) }
+                  }
+                },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+              )
+
+              Spacer(modifier = Modifier.height(6.dp))
+
+              // Hairline frost divider fading in via draw-phase alpha (zero layout shift on scroll).
+              Box(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .height(0.8.dp)
+                    .padding(horizontal = 20.dp)
+                    .graphicsLayer { alpha = if (isScrolledDown.value) 1f else 0f }
+                    .background(glass.dividerColor),
+              )
 
               // App Grid with "App suggestions", "All apps", right-edge A–Z fast scroller, & letter bubble.
               if (uiState.isLoadingApps) {
@@ -574,7 +627,7 @@ fun AppDrawerOverlay(
                     contentPadding =
                       PaddingValues(
                         start = 12.dp,
-                        end = if (trimmedQuery.isEmpty()) 30.dp else 12.dp,
+                        end = if (trimmedQuery.isEmpty() && isAlphabeticalSort) 30.dp else 12.dp,
                         top = 6.dp,
                         bottom = 32.dp,
                       ),
@@ -583,11 +636,15 @@ fun AppDrawerOverlay(
                     modifier =
                       Modifier.fillMaxSize()
                         .nestedScroll(elasticNestedScroll)
-                        .graphicsLayer { translationY = overscrollOffsetY.value }
+                        .graphicsLayer { translationY = liveOverscrollY }
                         .testTag("drawer_apps_grid"),
                   ) {
                     if (trimmedQuery.isNotEmpty()) {
-                      item(span = { GridItemSpan(maxLineSpan) }, key = "web_search_shortcut") {
+                      item(
+                        span = { GridItemSpan(maxLineSpan) },
+                        key = "web_search_shortcut",
+                        contentType = "web_shortcut",
+                      ) {
                         WebSearchShortcutCard(
                           query = trimmedQuery,
                           onClick = { onWebSearch(trimmedQuery) },
@@ -597,7 +654,11 @@ fun AppDrawerOverlay(
                     }
 
                     if (showSuggestions) {
-                      item(span = { GridItemSpan(maxLineSpan) }, key = "suggestions_header") {
+                      item(
+                        span = { GridItemSpan(maxLineSpan) },
+                        key = "suggestions_header",
+                        contentType = "header",
+                      ) {
                         Text(
                           text = stringResource(R.string.drawer_suggestions_header),
                           style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -607,24 +668,33 @@ fun AppDrawerOverlay(
                       }
                       items(
                         items = suggestedApps,
-                        key = { "sug_${it.packageName}" },
+                        key = { "sug_${it.packageName}_${it.activityName}" },
+                        contentType = { "app_tile" },
                       ) { app ->
-                        var itemBounds by remember { mutableStateOf(Rect.Zero) }
+                        val itemBounds = remember(app.packageName, app.activityName) { arrayOf(Rect.Zero) }
                         LauncherAppIconTile(
                           app = app,
                           iconSize = uiState.settings.iconSizeDp.dp,
                           showLabel = true,
                           onClick = {
                             keyboardController?.hide()
-                            onLaunchApp(app, itemBounds)
+                            onLaunchApp(app, itemBounds[0])
                           },
                           onLongClick = { onLongPressApp(app, "drawer") },
-                          onBoundsChanged = { itemBounds = it },
+                          onBoundsChanged = { itemBounds[0] = it },
                         )
                       }
-                      item(span = { GridItemSpan(maxLineSpan) }, key = "all_apps_header") {
+                      item(
+                        span = { GridItemSpan(maxLineSpan) },
+                        key = "all_apps_header",
+                        contentType = "header",
+                      ) {
                         Text(
-                          text = stringResource(R.string.drawer_all_apps_header),
+                          text =
+                            stringResource(
+                              if (sortMode == DrawerSortMode.MOST_USED) R.string.drawer_most_used_header
+                              else R.string.drawer_all_apps_header,
+                            ),
                           style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                           color = glass.textSecondary,
                           modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 2.dp),
@@ -633,31 +703,39 @@ fun AppDrawerOverlay(
                     }
 
                     if (filteredApps.isEmpty()) {
-                      item(span = { GridItemSpan(maxLineSpan) }, key = "no_apps_empty") {
+                      item(
+                        span = { GridItemSpan(maxLineSpan) },
+                        key = "no_apps_empty",
+                        contentType = "empty",
+                      ) {
                         NoMatchingAppsCard(
                           modifier = Modifier.padding(horizontal = 12.dp, vertical = 32.dp),
                         )
                       }
                     } else {
-                      items(items = filteredApps, key = { it.packageName }) { app ->
-                        var itemBounds by remember { mutableStateOf(Rect.Zero) }
+                      items(
+                        items = filteredApps,
+                        key = { "${it.packageName}_${it.activityName}" },
+                        contentType = { "app_tile" },
+                      ) { app ->
+                        val itemBounds = remember(app.packageName, app.activityName) { arrayOf(Rect.Zero) }
                         LauncherAppIconTile(
                           app = app,
                           iconSize = uiState.settings.iconSizeDp.dp,
                           showLabel = true,
                           onClick = {
                             keyboardController?.hide()
-                            onLaunchApp(app, itemBounds)
+                            onLaunchApp(app, itemBounds[0])
                           },
                           onLongClick = { onLongPressApp(app, "drawer") },
-                          onBoundsChanged = { itemBounds = it },
+                          onBoundsChanged = { itemBounds[0] = it },
                         )
                       }
                     }
                   }
 
-                  // Right-edge vertical A–Z fast scroller bar with instant scrubbing.
-                  if (trimmedQuery.isEmpty() && filteredApps.size > 10) {
+                  // Right-edge vertical A–Z fast scroller bar with instant scrubbing (only when sorted A–Z).
+                  if (trimmedQuery.isEmpty() && isAlphabeticalSort && filteredApps.size > 10) {
                     val scrollerCd = stringResource(R.string.drawer_fast_scroll_cd)
                     fun handleScrubY(localY: Float, barHeight: Float) {
                       val frac = (localY / barHeight.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -749,14 +827,14 @@ fun AppDrawerOverlay(
                     // Floating frosted glass letter bubble beside thumb while scrubbing A–Z.
                     val bubbleChar = scrubbingLetter
                     if (bubbleChar != null) {
-                      val bubbleOffsetY =
-                        ((scrubbingFraction * (trackHeightPx - with(density) { 56.dp.toPx() }))
-                          .coerceAtLeast(0f))
+                      val maxBubbleTravelPx = (trackHeightPx - with(density) { 56.dp.toPx() }).coerceAtLeast(0f)
                       Box(
                         modifier =
                           Modifier.align(Alignment.TopEnd)
                             .padding(end = 36.dp, top = 8.dp)
-                            .graphicsLayer { translationY = bubbleOffsetY },
+                            .graphicsLayer {
+                              translationY = scrubbingFraction * maxBubbleTravelPx
+                            },
                       ) {
                         LiquidGlassSurface(
                           shape = CircleShape,
@@ -784,7 +862,7 @@ fun AppDrawerOverlay(
             DrawerWidgetsTab(
               uiState = uiState,
               elasticNestedScroll = elasticNestedScroll,
-              overscrollOffsetY = overscrollOffsetY.value,
+              overscrollOffsetY = { liveOverscrollY },
               onToggleClock = onToggleClock,
               onToggleBattery = onToggleBattery,
               onToggleQuickStats = onToggleQuickStats,
@@ -819,6 +897,97 @@ private fun DrawerTabSwitcher(
     },
     modifier = modifier,
   )
+}
+
+@Composable
+private fun DrawerSortBar(
+  selectedMode: DrawerSortMode,
+  onSelectMode: (DrawerSortMode) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val glass = MonoGlass
+  Row(
+    modifier = modifier,
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(
+      text = stringResource(R.string.drawer_sort_label),
+      style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+      color = glass.textMuted,
+      modifier = Modifier.padding(start = 4.dp, end = 2.dp),
+    )
+    DrawerSortChip(
+      icon = Icons.Rounded.SortByAlpha,
+      label = stringResource(R.string.drawer_sort_az),
+      selected = selectedMode == DrawerSortMode.ALPHABETICAL,
+      onClick = { onSelectMode(DrawerSortMode.ALPHABETICAL) },
+      modifier = Modifier.testTag("drawer_sort_az_button"),
+    )
+    DrawerSortChip(
+      icon = Icons.AutoMirrored.Rounded.TrendingUp,
+      label = stringResource(R.string.drawer_sort_most_used),
+      selected = selectedMode == DrawerSortMode.MOST_USED,
+      onClick = { onSelectMode(DrawerSortMode.MOST_USED) },
+      modifier = Modifier.testTag("drawer_sort_most_used_button"),
+    )
+  }
+}
+
+@Composable
+private fun DrawerSortChip(
+  icon: ImageVector,
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val glass = MonoGlass
+  Row(
+    modifier =
+      modifier
+        .minimumInteractiveComponentSize()
+        .clip(CircleShape)
+        .background(
+          if (selected) {
+            Brush.linearGradient(
+              listOf(glass.accentCyan.copy(alpha = 0.24f), glass.accentViolet.copy(alpha = 0.22f)),
+            )
+          } else {
+            val muted = Color.White.copy(alpha = 0.06f)
+            Brush.linearGradient(listOf(muted, muted))
+          },
+        )
+        .border(
+          width = if (selected) 1.dp else 0.75.dp,
+          brush = if (selected) glass.auroraBorderBrush else glass.subtleFrostBorderBrush,
+          shape = CircleShape,
+        )
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = ripple(bounded = true, color = glass.accentCyan.copy(alpha = 0.28f)),
+          onClick = onClick,
+        )
+        .padding(horizontal = 12.dp, vertical = 7.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = if (selected) glass.accentCyan else glass.textSecondary,
+      modifier = Modifier.size(15.dp),
+    )
+    Text(
+      text = label,
+      style =
+        MaterialTheme.typography.labelMedium.copy(
+          fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        ),
+      color = if (selected) glass.textPrimary else glass.textSecondary,
+      maxLines = 1,
+    )
+  }
 }
 
 @Composable
@@ -863,7 +1032,7 @@ private fun DrawerTabOption(
 private fun DrawerWidgetsTab(
   uiState: LauncherUiState,
   elasticNestedScroll: NestedScrollConnection,
-  overscrollOffsetY: Float,
+  overscrollOffsetY: () -> Float,
   onToggleClock: (Boolean) -> Unit,
   onToggleBattery: (Boolean) -> Unit,
   onToggleQuickStats: (Boolean) -> Unit,
@@ -883,7 +1052,7 @@ private fun DrawerWidgetsTab(
     modifier =
       Modifier.fillMaxSize()
         .nestedScroll(elasticNestedScroll)
-        .graphicsLayer { translationY = overscrollOffsetY }
+        .graphicsLayer { translationY = overscrollOffsetY() }
         .testTag("drawer_widgets_list"),
   ) {
     item(key = "widgets_header") {

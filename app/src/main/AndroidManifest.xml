@@ -20,6 +20,26 @@
     <!-- Optional runtime permission for live step counter in the Health Glass widget -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
 
+    <!-- Optional runtime permission for live upcoming Calendar events in Today/Calendar widgets -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+
+    <!-- Optional runtime permission for paired Bluetooth accessory battery status -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+
+    <!-- Enables reading live Wi-Fi status for Origin Island quick action indicator -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+
+    <!-- Enables real Do Not Disturb and Silent ringer toggling (user grants access in settings) -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+
+    <!-- Enables optional direct Auto-Rotate toggling when user enables Modify System Settings -->
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -67,6 +87,31 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Minimal AccessibilityService used solely for user-configured gesture actions (lock screen, notifications, recents). -->
+        <service
+            android:name=".service.LauncherAccessibilityService"
+            android:exported="false"
+            android:label="@string/gesture_accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Opt-in NotificationListenerService powering app icon notification badges and live MediaSession track/art metadata. -->
+        <service
+            android:name=".service.MonoNotificationListenerService"
+            android:exported="false"
+            android:label="@string/notification_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
     </application>
 

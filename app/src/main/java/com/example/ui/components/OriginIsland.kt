@@ -63,6 +63,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,6 +88,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.OriginIslandState
+import com.example.model.OriginQuickActionEntry
+import com.example.model.OriginQuickActionKind
+import com.example.model.QuickActionSystemState
 import com.example.model.SystemStatus
 import com.example.ui.theme.MonoGlass
 
@@ -109,6 +113,12 @@ fun OriginIslandHost(
   onToggleTimerPause: () -> Unit,
   onResetTimer: () -> Unit,
   onToggleMediaPlayback: () -> Unit,
+  quickActions: List<OriginQuickActionEntry> = OriginQuickActionEntry.DEFAULT_LIST,
+  quickActionState: QuickActionSystemState = QuickActionSystemState(),
+  onPerformQuickAction: (OriginQuickActionKind) -> Unit = {},
+  onToggleQuickActionVisibility: (OriginQuickActionKind, Boolean) -> Unit = { _, _ -> },
+  onMoveQuickAction: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
+  onResetQuickActions: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   if (!visible) return
@@ -150,8 +160,12 @@ fun OriginIslandHost(
         if (island.isExpanded) {
           glass.glassElevatedFillColor
         } else {
-          if (glass.isDark) Color(0xFF080D18).copy(alpha = 0.44f)
-          else Color(0xFF101725).copy(alpha = 0.46f)
+          if (glass.isDark) {
+            val pillAlpha = (glass.backdropOpacity * 0.82f + glass.blurIntensity * 0.10f).coerceIn(0.38f, 0.94f)
+            Color(0xFF080D18).copy(alpha = pillAlpha)
+          } else {
+            Color(0xFF101725).copy(alpha = 0.46f)
+          }
         }
 
       Box(
@@ -257,6 +271,8 @@ fun OriginIslandHost(
             OriginIslandExpandedHub(
               island = island,
               systemStatus = systemStatus,
+              quickActions = quickActions,
+              quickActionState = quickActionState,
               onCollapse = onCollapse,
               onOpenMonoAi = onOpenMonoAi,
               onOpenCamera = onOpenCamera,
@@ -265,6 +281,10 @@ fun OriginIslandHost(
               onToggleTimerPause = onToggleTimerPause,
               onResetTimer = onResetTimer,
               onToggleMediaPlayback = onToggleMediaPlayback,
+              onPerformQuickAction = onPerformQuickAction,
+              onToggleQuickActionVisibility = onToggleQuickActionVisibility,
+              onMoveQuickAction = onMoveQuickAction,
+              onResetQuickActions = onResetQuickActions,
             )
           }
         }
@@ -409,6 +429,8 @@ private fun OriginIslandCompactPill(
 private fun OriginIslandExpandedHub(
   island: OriginIslandState,
   systemStatus: SystemStatus,
+  quickActions: List<OriginQuickActionEntry>,
+  quickActionState: QuickActionSystemState,
   onCollapse: () -> Unit,
   onOpenMonoAi: () -> Unit,
   onOpenCamera: () -> Unit,
@@ -417,8 +439,13 @@ private fun OriginIslandExpandedHub(
   onToggleTimerPause: () -> Unit,
   onResetTimer: () -> Unit,
   onToggleMediaPlayback: () -> Unit,
+  onPerformQuickAction: (OriginQuickActionKind) -> Unit,
+  onToggleQuickActionVisibility: (OriginQuickActionKind, Boolean) -> Unit,
+  onMoveQuickAction: (fromIndex: Int, toIndex: Int) -> Unit,
+  onResetQuickActions: () -> Unit,
 ) {
   val glass = MonoGlass
+  var isEditingQuickActions by remember(island.isExpanded) { mutableStateOf(false) }
 
   Column(
     modifier =
@@ -495,6 +522,22 @@ private fun OriginIslandExpandedHub(
     }
 
     Spacer(modifier = Modifier.height(6.dp))
+
+    // Customizable Quick Action Toggle Bar (Torch, DND, Wi-Fi, Bluetooth, Ringer, Rotate, Data).
+    OriginQuickActionSection(
+      entries = quickActions,
+      systemState = quickActionState,
+      isEditing = isEditingQuickActions,
+      onToggleEditMode = { isEditingQuickActions = !isEditingQuickActions },
+      onPerformAction = onPerformQuickAction,
+      onToggleVisibility = onToggleQuickActionVisibility,
+      onMoveAction = onMoveQuickAction,
+      onResetDefaults = onResetQuickActions,
+    )
+
+    Spacer(modifier = Modifier.height(10.dp))
+    HorizontalDivider(color = glass.dividerColor, thickness = 0.75.dp)
+    Spacer(modifier = Modifier.height(10.dp))
 
     // Quick App Shortcuts (Mono AI Chat, Camera, Settings).
     Text(

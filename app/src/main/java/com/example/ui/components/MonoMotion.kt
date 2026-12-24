@@ -38,25 +38,25 @@ import kotlin.math.roundToInt
  * (stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.84f).
  */
 object MonoMotion {
-  /** Primary app open/close morph spring: interruptible, elastic, zero harsh bounce. */
+  /** Primary app open/close morph spring: snappy, interruptible, zero harsh bounce. */
   val AppSpring =
     spring<Float>(
-      dampingRatio = 0.84f,
-      stiffness = Spring.StiffnessMediumLow,
+      dampingRatio = 0.86f,
+      stiffness = 1800f,
     )
 
   /** Reverse close morph spring returning smoothly into the source icon. */
   val AppCloseSpring =
     spring<Float>(
-      dampingRatio = 0.84f,
-      stiffness = Spring.StiffnessMediumLow,
+      dampingRatio = 0.86f,
+      stiffness = 1800f,
     )
 
-  /** Spring for Control Sheet, Widget Picker, and Quick Menus. */
+  /** Snappy spring for Control Sheet, Widget Picker, Drawer, and Quick Menus. */
   val SheetSpring =
     spring<Float>(
-      dampingRatio = 0.84f,
-      stiffness = Spring.StiffnessMediumLow,
+      dampingRatio = 0.86f,
+      stiffness = 2200f,
     )
 
   /** Snappy zero-delay spring for iOS 27 swipe-down Search or Ask overlay (between Medium and High). */
@@ -73,32 +73,53 @@ object MonoMotion {
       stiffness = 3200f,
     )
 
-  /** IntOffset variant for spring slide transitions. */
+  /** IntOffset variant matching SpotlightSpring for instant slide-in/out overlays. */
+  val SpotlightSlideSpring =
+    spring<IntOffset>(
+      dampingRatio = 0.86f,
+      stiffness = 3200f,
+    )
+
+  /** IntOffset variant for snappy App Drawer & sheet slide transitions. */
   val SheetSlideSpring =
     spring<IntOffset>(
-      dampingRatio = 0.84f,
-      stiffness = Spring.StiffnessMediumLow,
+      dampingRatio = 0.86f,
+      stiffness = 2200f,
     )
 
   /** Dp variant for liquid page indicator and corner/size morphs. */
   val AppSpringDp =
     spring<Dp>(
-      dampingRatio = 0.84f,
-      stiffness = Spring.StiffnessMediumLow,
+      dampingRatio = 0.86f,
+      stiffness = 1800f,
     )
 
   /** Tactile micro-spring for icon press-down & magnetic grid settle. */
   val MicroSpring =
     spring<Float>(
-      dampingRatio = 0.80f,
+      dampingRatio = 0.84f,
       stiffness = Spring.StiffnessMedium,
     )
 
-  /** Smooth 3D pager snap & elastic overscroll bounce. */
+  /** Elastic squash-and-rebound spring for 3D squircle icon taps across 60/90/120Hz displays. */
+  val IconPressSpring =
+    spring<Float>(
+      dampingRatio = 0.72f,
+      stiffness = 2600f,
+    )
+
+  /** Silky lift spring for 3D squircle icon pointer hover on tablets, foldables, and DeX. */
+  val IconHoverSpring =
+    spring<Float>(
+      dampingRatio = 0.80f,
+      stiffness = 1400f,
+    )
+
+  /** Snappy iOS 27 3D pager snap & elastic overscroll bounce across 60/90/120Hz displays. */
   val PagerSpring =
     spring<Float>(
-      dampingRatio = 0.84f,
-      stiffness = Spring.StiffnessMediumLow,
+      dampingRatio = 0.86f,
+      stiffness = 2200f,
     )
 
   /** Origin Island morph spring (stiffness = Spring.StiffnessMedium, dampingRatio = 0.8f). */

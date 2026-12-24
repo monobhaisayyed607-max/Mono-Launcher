@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -8,7 +9,10 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,18 +87,20 @@ fun AppLibraryPage(
   allApps: List<AppEntry>,
   iconSizeDp: Float,
   onLaunchApp: (AppEntry, Rect) -> Unit,
+  onExpandCategory: (AppLibraryCategory) -> Unit = {},
   onSearchFocusedChanged: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val glass = MonoGlass
   var query by remember { mutableStateOf("") }
-  var expandedCategory by remember { mutableStateOf<AppLibraryCategory?>(null) }
 
   val trimmed = query.trim().lowercase()
   val filteredApps =
     remember(trimmed, allApps) {
       if (trimmed.isEmpty()) emptyList()
-      else allApps.filter { it.searchKey.contains(trimmed) || it.packageName.contains(trimmed) }
+      else allApps
+        .filter { it.searchKey.contains(trimmed) || it.packageName.contains(trimmed) }
+        .distinctBy { it.searchKey }
     }
 
   Box(modifier = modifier.fillMaxSize().testTag("app_library_page")) {
@@ -172,35 +178,25 @@ fun AppLibraryPage(
         } else {
           LazyVerticalGrid(
             columns = GridCells.Fixed(4),
-            contentPadding = PaddingValues(top = 4.dp, bottom = 72.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 108.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier =
-              Modifier.fillMaxSize()
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                .drawWithContent {
-                  drawContent()
-                  drawRect(
-                    brush =
-                      Brush.verticalGradient(
-                        0.0f to Color.Black,
-                        0.84f to Color.Black,
-                        1.0f to Color.Transparent,
-                      ),
-                    blendMode = BlendMode.DstIn,
-                  )
-                },
+            modifier = Modifier.fillMaxSize(),
           ) {
-            items(filteredApps, key = { it.packageName }) { app ->
-              var bounds by remember { mutableStateOf(Rect.Zero) }
+            items(
+              items = filteredApps,
+              key = { "${it.packageName}_${it.activityName}" },
+              contentType = { "app_tile" },
+            ) { app ->
+              val bounds = remember(app.packageName, app.activityName) { arrayOf(Rect.Zero) }
               LauncherAppIconTile(
                 app = app,
                 iconSize = iconSizeDp.dp,
                 showLabel = true,
                 enableLongClick = false,
-                onClick = { onLaunchApp(app, bounds) },
+                onClick = { onLaunchApp(app, bounds[0]) },
                 onLongClick = {},
-                onBoundsChanged = { bounds = it },
+                onBoundsChanged = { bounds[0] = it },
               )
             }
           }
@@ -209,20 +205,6 @@ fun AppLibraryPage(
         Column(
           modifier =
             Modifier.fillMaxSize()
-              .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-              .drawWithContent {
-                drawContent()
-                // Smooth bottom fade mask so category cards melt cleanly above the page pill, Search pill & Dock.
-                drawRect(
-                  brush =
-                    Brush.verticalGradient(
-                      0.0f to Color.Black,
-                      0.84f to Color.Black,
-                      1.0f to Color.Transparent,
-                    ),
-                  blendMode = BlendMode.DstIn,
-                )
-              }
               .verticalScroll(rememberScrollState()),
           verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -235,7 +217,7 @@ fun AppLibraryPage(
                 AppLibraryCategoryCard(
                   category = category,
                   onLaunchApp = onLaunchApp,
-                  onExpandCategory = { expandedCategory = category },
+                  onExpandCategory = { onExpandCategory(category) },
                   modifier = Modifier.weight(1f),
                 )
               }
@@ -244,92 +226,120 @@ fun AppLibraryPage(
               }
             }
           }
-          Spacer(modifier = Modifier.height(76.dp))
+          Spacer(modifier = Modifier.height(108.dp))
         }
       }
     }
+  }
+}
 
-    // Expanded Frosted Glass Category Sheet when tapping a category title or mini 2x2 cluster.
-    AnimatedVisibility(
-      visible = expandedCategory != null,
-      enter = fadeIn(MonoMotion.AppSpring),
-      exit = fadeOut(MonoMotion.AppSpring),
+/**
+ * Root-level expanded App Library category sheet (e.g., "Social") rendered over a dense blurred
+ * dark backdrop so underlying icons never bleed through sharply or clip behind Home chrome.
+ */
+@Composable
+fun ExpandedAppLibraryCategoryOverlay(
+  category: AppLibraryCategory?,
+  onDismiss: () -> Unit,
+  onLaunchApp: (AppEntry, Rect) -> Unit,
+) {
+  val glass = MonoGlass
+
+  AnimatedVisibility(
+    visible = category != null,
+    enter = fadeIn(MonoMotion.SpotlightSpring),
+    exit = fadeOut(MonoMotion.SpotlightSpring),
+  ) {
+    val cat = category ?: return@AnimatedVisibility
+    val uniqueApps =
+      remember(cat.apps) {
+        val seenPkgs = HashSet<String>()
+        val seenLabels = HashSet<String>()
+        cat.apps.filter { app ->
+          val key = app.label.replace(Regex("\\s+"), " ").trim().lowercase()
+          seenPkgs.add(app.packageName) && (key.isEmpty() || seenLabels.add(key))
+        }
+      }
+
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .background(glass.overlayScrimColor)
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onDismiss,
+          )
+          .testTag("expanded_library_category_overlay"),
+      contentAlignment = Alignment.Center,
     ) {
-      val cat = expandedCategory ?: return@AnimatedVisibility
-      Box(
+      LiquidGlassSurface(
+        shape = RoundedCornerShape(30.dp),
+        elevated = true,
+        strongAuroraBorder = true,
+        shadowElevation = 28.dp,
         modifier =
-          Modifier.fillMaxSize()
-            .background(glass.overlayScrimColor.copy(alpha = 0.72f))
+          Modifier.fillMaxWidth()
+            .widthIn(max = 420.dp)
+            .padding(horizontal = 20.dp, vertical = 24.dp)
+            .animateEnterExit(
+              enter = scaleIn(initialScale = 0.86f, animationSpec = MonoMotion.SpotlightSpring),
+              exit = scaleOut(targetScale = 0.90f, animationSpec = MonoMotion.SpotlightSpring),
+            )
             .clickable(
               interactionSource = remember { MutableInteractionSource() },
               indication = null,
-              onClick = { expandedCategory = null },
+              onClick = {},
             ),
-        contentAlignment = Alignment.Center,
       ) {
-        LiquidGlassSurface(
-          shape = RoundedCornerShape(30.dp),
-          elevated = true,
-          strongAuroraBorder = true,
-          shadowElevation = 24.dp,
+        Column(
           modifier =
             Modifier.fillMaxWidth()
-              .widthIn(max = 420.dp)
-              .padding(horizontal = 20.dp, vertical = 24.dp)
-              .animateEnterExit(
-                enter = scaleIn(initialScale = 0.88f, animationSpec = MonoMotion.AppSpring),
-                exit = scaleOut(targetScale = 0.90f, animationSpec = MonoMotion.AppSpring),
-              )
-              .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-              ),
+              .background(glass.glassElevatedFillColor)
+              .padding(18.dp),
         ) {
-          Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = cat.name,
+              style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+              color = glass.textPrimary,
+              modifier = Modifier.weight(1f),
+            )
+            IconButton(
+              onClick = onDismiss,
+              modifier = Modifier.size(48.dp),
             ) {
-              Text(
-                text = cat.name,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                color = glass.textPrimary,
-                modifier = Modifier.weight(1f),
+              Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.cd_close_drawer),
+                tint = glass.textSecondary,
               )
-              IconButton(
-                onClick = { expandedCategory = null },
-                modifier = Modifier.size(48.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Close,
-                  contentDescription = stringResource(R.string.cd_close_drawer),
-                  tint = glass.textSecondary,
-                )
-              }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            LazyVerticalGrid(
-              columns = GridCells.Fixed(4),
-              modifier = Modifier.fillMaxWidth().height(300.dp),
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-              verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              items(cat.apps, key = { it.packageName }) { app ->
-                var bounds by remember { mutableStateOf(Rect.Zero) }
-                LauncherAppIconTile(
-                  app = app,
-                  iconSize = 48.dp,
-                  showLabel = true,
-                  enableLongClick = false,
-                  onClick = {
-                    expandedCategory = null
-                    onLaunchApp(app, bounds)
-                  },
-                  onLongClick = {},
-                  onBoundsChanged = { bounds = it },
-                )
-              }
+          }
+          Spacer(modifier = Modifier.height(8.dp))
+          LazyVerticalGrid(
+            columns = GridCells.Fixed(4),
+            modifier = Modifier.fillMaxWidth().height(320.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            items(uniqueApps, key = { "${it.packageName}_${it.activityName}" }) { app ->
+              var bounds by remember { mutableStateOf(Rect.Zero) }
+              LauncherAppIconTile(
+                app = app,
+                iconSize = 50.dp,
+                showLabel = true,
+                enableLongClick = false,
+                onClick = {
+                  onDismiss()
+                  onLaunchApp(app, bounds)
+                },
+                onLongClick = {},
+                onBoundsChanged = { bounds = it },
+              )
             }
           }
         }
@@ -346,8 +356,17 @@ private fun AppLibraryCategoryCard(
   modifier: Modifier = Modifier,
 ) {
   val glass = MonoGlass
-  val topThree = category.apps.take(3)
-  val miniCluster = category.apps.drop(3).take(4)
+  val uniqueCardApps =
+    remember(category.apps) {
+      val seenPkgs = HashSet<String>()
+      val seenLabels = HashSet<String>()
+      category.apps.filter { app ->
+        val key = app.label.replace(Regex("\\s+"), " ").trim().lowercase()
+        seenPkgs.add(app.packageName) && (key.isEmpty() || seenLabels.add(key))
+      }
+    }
+  val topThree = uniqueCardApps.take(3)
+  val miniCluster = uniqueCardApps.drop(3).take(4)
   val cd = stringResource(R.string.app_library_open_category_cd, category.name)
 
   Column(
@@ -362,7 +381,6 @@ private fun AppLibraryCategoryCard(
       modifier =
         Modifier.fillMaxWidth()
           .aspectRatio(1f)
-          .graphicsLayer {}
           .testTag("library_card_${category.name}"),
     ) {
       Column(
@@ -439,20 +457,57 @@ private fun LibraryLargeSlot(
   onLaunchApp: (AppEntry, Rect) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var bounds by remember { mutableStateOf(Rect.Zero) }
+  val bounds = remember(app?.packageName) { arrayOf(Rect.Zero) }
   Box(
     modifier =
       modifier
         .aspectRatio(1f)
-        .onGloballyPositioned { bounds = it.boundsInRoot() },
+        .onGloballyPositioned { bounds[0] = it.boundsInRoot() },
     contentAlignment = Alignment.Center,
   ) {
     if (app != null) {
+      val interactionSource = remember { MutableInteractionSource() }
+      val isPressed by interactionSource.collectIsPressedAsState()
+      val isHovered by interactionSource.collectIsHoveredAsState()
+      val scaleState =
+        animateFloatAsState(
+          targetValue =
+            when {
+              isPressed -> 0.86f
+              isHovered -> 1.07f
+              else -> 1.0f
+            },
+          animationSpec = if (isPressed || !isHovered) MonoMotion.IconPressSpring else MonoMotion.IconHoverSpring,
+          label = "library_icon_touch_scale",
+        )
+      val liftDpState =
+        animateFloatAsState(
+          targetValue =
+            when {
+              isPressed -> 1.5f
+              isHovered -> -2.0f
+              else -> 0f
+            },
+          animationSpec = if (isPressed || !isHovered) MonoMotion.IconPressSpring else MonoMotion.IconHoverSpring,
+          label = "library_icon_touch_lift",
+        )
+
       Box(
         modifier =
           Modifier.fillMaxSize()
+            .graphicsLayer {
+              val s = scaleState.value
+              scaleX = s
+              scaleY = s
+              translationY = liftDpState.value * density
+            }
+            .hoverable(interactionSource)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = { onLaunchApp(app, bounds) }),
+            .clickable(
+              interactionSource = interactionSource,
+              indication = ripple(bounded = true, color = MonoGlass.accentCyan.copy(alpha = 0.28f)),
+              onClick = { onLaunchApp(app, bounds[0]) },
+            ),
         contentAlignment = Alignment.Center,
       ) {
         StyledAppIconBadge(

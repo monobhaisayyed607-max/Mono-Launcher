@@ -137,7 +137,7 @@ fun WeatherGlassWidget(
     elevated = false,
     strongAuroraBorder = true,
     shadowElevation = 16.dp,
-    modifier = modifier.graphicsLayer {}.testTag("weather_glass_widget"),
+    modifier = modifier.testTag("weather_glass_widget"),
   ) {
     val contentModifier =
       Modifier.fillMaxWidth()

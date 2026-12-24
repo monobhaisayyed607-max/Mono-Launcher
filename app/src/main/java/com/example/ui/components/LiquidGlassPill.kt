@@ -61,7 +61,7 @@ import kotlin.math.roundToInt
 fun FloatingLiquidGlassPagePill(
   pageCount: Int,
   currentPage: Int,
-  currentPageOffsetFraction: Float,
+  pageFractionProvider: () -> Float,
   onSelectPage: (Int) -> Unit,
   onScrubPageFraction: (pageFloat: Float) -> Unit,
   modifier: Modifier = Modifier,
@@ -75,20 +75,6 @@ fun FloatingLiquidGlassPagePill(
   var isScrubbing by remember { mutableStateOf(false) }
   var scrubFloat by remember { mutableFloatStateOf(currentPage.toFloat()) }
   var lastHapticPage by remember { mutableIntStateOf(currentPage) }
-
-  val targetPageFloat =
-    if (isScrubbing) {
-      scrubFloat
-    } else {
-      (currentPage + currentPageOffsetFraction).coerceIn(0f, (pageCount - 1).coerceAtLeast(0).toFloat())
-    }
-
-  val animatedBeadPos by
-    animateFloatAsState(
-      targetValue = targetPageFloat,
-      animationSpec = MonoMotion.LiquidPillSpring,
-      label = "liquid_page_pill_bead",
-    )
 
   val pillScale by
     animateFloatAsState(
@@ -179,8 +165,12 @@ fun FloatingLiquidGlassPagePill(
           )
           .clip(CircleShape)
           .background(
-            if (glass.isDark) Color(0xFF080D18).copy(alpha = 0.42f)
-            else Color.White.copy(alpha = 0.52f),
+            if (glass.isDark) {
+              val pillAlpha = (glass.backdropOpacity * 0.80f + glass.blurIntensity * 0.10f).coerceIn(0.36f, 0.92f)
+              Color(0xFF080D18).copy(alpha = pillAlpha)
+            } else {
+              Color.White.copy(alpha = 0.52f)
+            },
           )
           .background(
             Brush.verticalGradient(
@@ -214,12 +204,16 @@ fun FloatingLiquidGlassPagePill(
         }
       }
 
-      // Luminous glowing moving Liquid Glass bead.
-      val beadOffsetPx = with(density) { (horizontalPaddingDp + dotStepDp * animatedBeadPos).toPx() }
+      // Luminous glowing moving Liquid Glass bead (1:1 draw-phase tracking, zero recomposition per frame).
+      val padStartPx = with(density) { horizontalPaddingDp.toPx() }
+      val dotStepPx = with(density) { dotStepDp.toPx() }
+      val maxPageIndex = (pageCount - 1).coerceAtLeast(0).toFloat()
       Box(
         modifier =
           Modifier.graphicsLayer {
-            translationX = beadOffsetPx
+            val activePos =
+              if (isScrubbing) scrubFloat else pageFractionProvider().coerceIn(0f, maxPageIndex)
+            translationX = padStartPx + dotStepPx * activePos
             scaleY = if (isScrubbing) 1.12f else 1.0f
           }
             .width(beadWidthDp)

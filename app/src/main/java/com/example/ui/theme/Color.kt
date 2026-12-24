@@ -12,12 +12,12 @@ val AuroraVioletLight = Color(0xFF8B5CF6)
 val AuroraFrostLight = Color(0xFFFFFFFF)
 
 // --- Dark Smoked 3D Liquid Glass Palette ---
-val DarkGlassBase = Color(0xFF060B16)
-val DarkGlassElevated = Color(0xFF0E1729)
-val DarkGlassOverlay = Color(0xFF040710)
+val DarkGlassBase = Color(0xFF0A0E17)
+val DarkGlassElevated = Color(0xFF131926)
+val DarkGlassOverlay = Color(0xFF04060C)
 val DarkInkPrimary = Color(0xFFFFFFFF)
-val DarkInkSecondary = Color(0xFFE0E8F5)
-val DarkInkMuted = Color(0xFFA0B1CB)
+val DarkInkSecondary = Color(0xFFE5ECF6)
+val DarkInkMuted = Color(0xFFB0BDD2)
 
 // --- Light Glass Mode Palette ---
 val LightGlassBase = Color(0xFFF4F7FF)

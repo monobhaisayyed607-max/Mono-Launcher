@@ -70,6 +70,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +85,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -104,6 +106,7 @@ import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.model.AppEntry
 import com.example.model.EditableHomePage
+import com.example.model.GestureAction
 import com.example.model.GridPreset
 import com.example.model.HomeFolder
 import com.example.model.HomeQuickActionRequest
@@ -112,17 +115,22 @@ import com.example.model.LauncherUiState
 import com.example.model.MonoCompanionApps
 import com.example.model.QuickActionSource
 import com.example.model.SystemStatus
+import com.example.model.TodayStackCardKind
 import com.example.model.WeatherPlacement
 import com.example.model.WeatherState
 import com.example.model.WeatherWidgetSize
+import com.example.model.WidgetPlacementTarget
+import com.example.model.WidgetSizePreset
 import com.example.ui.components.AppLibraryPage
 import com.example.ui.components.FloatingLiquidGlassPagePill
 import com.example.ui.components.FolderPreviewTile
 import com.example.ui.components.HealthGlassWidget
+import com.example.ui.components.HeroTopWidgetsRow
 import com.example.ui.components.LauncherAppIconTile
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.MonoMotion
 import com.example.ui.components.MusicOriginGlassWidget
+import com.example.ui.components.PlacedWidgetsSection
 import com.example.ui.components.StyledAppIconBadge
 import com.example.ui.components.TodayWidgetsPage
 import com.example.ui.components.WeatherGlassWidget
@@ -172,12 +180,15 @@ private sealed interface ActiveDragItem {
 @Composable
 fun HomeScreen(
   uiState: LauncherUiState,
+  appWidgetHost: android.appwidget.AppWidgetHost,
+  getAppWidgetInfo: (Int) -> android.appwidget.AppWidgetProviderInfo?,
   onLaunchApp: (AppEntry, Rect) -> Unit,
   onShowQuickAction: (HomeQuickActionRequest) -> Unit,
   onMoveWorkspaceItemBetweenPages: (token: String, targetPageIndex: Int, targetLocalIndex: Int, announcePageNumber: Int?) -> Unit,
   onMergeAppsIntoFolder: (draggedApp: AppEntry, targetApp: AppEntry, fromDock: Boolean) -> Unit,
   onDropAppIntoFolder: (folderId: String, app: AppEntry, fromDock: Boolean) -> Unit,
   onOpenFolder: (folderId: String) -> Unit,
+  onExpandAppLibraryCategory: (categoryName: String) -> Unit,
   onPickCollagePhotos: () -> Unit,
   onRemoveCollagePhoto: (String) -> Unit,
   onReorderDockApp: (pkg: String, targetDockIndex: Int) -> Unit,
@@ -186,9 +197,26 @@ fun HomeScreen(
   onReorderHeroWidgets: (List<HomeWidgetKind>) -> Unit,
   onOpenSearchSpotlight: () -> Unit,
   onSearchDragDelta: (Float) -> Unit,
-  onSearchDragEnd: () -> Unit,
+  onSearchDragEnd: (velocityY: Float) -> Unit,
   onOpenDrawer: (focusSearch: Boolean) -> Unit,
+  onTriggerDoubleTapGesture: () -> Unit,
+  onTriggerSwipeUpGesture: () -> Unit,
   onOpenSettings: () -> Unit,
+  onOpenWidgetPicker: () -> Unit,
+  onToggleTodayStackCard: (TodayStackCardKind, Boolean) -> Unit,
+  onMoveTodayStackCard: (Int, Int) -> Unit,
+  onRemoveBuiltInWidget: (String) -> Unit,
+  onResizeBuiltInWidget: (String, WidgetSizePreset) -> Unit,
+  onMoveBuiltInWidget: (String, WidgetPlacementTarget) -> Unit,
+  onUpdateBuiltInNote: (String, String) -> Unit,
+  onRemoveAppWidget: (Int) -> Unit,
+  onResizeAppWidget: (Int, WidgetSizePreset) -> Unit,
+  onMoveAppWidget: (Int, WidgetPlacementTarget) -> Unit,
+  onOpenCalendar: () -> Unit,
+  onRequestCalendarPermission: () -> Unit,
+  onRequestBluetoothPermission: () -> Unit,
+  onRequestNotificationAccess: () -> Unit,
+  onOpenRecorder: () -> Unit,
   onEnterEditMode: () -> Unit,
   onCurrentPageChanged: (Int) -> Unit,
   onRefreshWeather: () -> Unit,
@@ -196,6 +224,8 @@ fun HomeScreen(
   onMoveWeatherPlacement: (WeatherPlacement) -> Unit,
   onRequestHealthPermission: () -> Unit,
   onToggleMediaPlayback: () -> Unit,
+  onSkipNext: () -> Unit,
+  onSkipPrevious: () -> Unit,
   onOpenOriginIsland: () -> Unit,
   onRequestedPageHandled: () -> Unit,
   modifier: Modifier = Modifier,
@@ -535,8 +565,57 @@ fun HomeScreen(
     }
   }
 
-  // Elastic horizontal edge overscroll feedback (smooth on 60/90/120Hz via graphicsLayer only).
+  var accumulatedSwipeUp by remember { mutableFloatStateOf(0f) }
+  var isDraggingDownForSearch by remember { mutableStateOf(false) }
+
+  // Capture downward overscroll/drag from inner scrolling pages so one swipe down anywhere opens Spotlight.
+  val spotlightNestedScroll =
+    remember(isDraggingActive) {
+      object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+          if (source == NestedScrollSource.UserInput && !isDraggingActive && isDraggingDownForSearch && available.y != 0f) {
+            onSearchDragDelta(available.y)
+            return Offset(0f, available.y)
+          }
+          return Offset.Zero
+        }
+
+        override fun onPostScroll(
+          consumed: Offset,
+          available: Offset,
+          source: NestedScrollSource,
+        ): Offset {
+          if (source == NestedScrollSource.UserInput && !isDraggingActive && (available.y > 0f || isDraggingDownForSearch)) {
+            isDraggingDownForSearch = true
+            onSearchDragDelta(available.y)
+            return Offset(0f, available.y)
+          }
+          return Offset.Zero
+        }
+
+        override suspend fun onPreFling(available: Velocity): Velocity {
+          if (isDraggingDownForSearch) {
+            isDraggingDownForSearch = false
+            onSearchDragEnd(available.y)
+            return available
+          }
+          return Velocity.Zero
+        }
+
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+          if (isDraggingDownForSearch) {
+            isDraggingDownForSearch = false
+            onSearchDragEnd(available.y)
+          }
+          return super.onPostFling(consumed, available)
+        }
+      }
+    }
+
+  // Elastic horizontal edge overscroll feedback (zero per-frame coroutine churn; draw-phase only on 60/90/120Hz).
   val edgeOverscrollX = remember { Animatable(0f) }
+  var liveEdgeOverscrollX by remember { mutableFloatStateOf(0f) }
+  var edgeSettleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
   val pagerOverscrollConnection =
     remember {
       object : NestedScrollConnection {
@@ -546,20 +625,30 @@ fun HomeScreen(
           source: NestedScrollSource,
         ): Offset {
           if (source == NestedScrollSource.UserInput && available.x != 0f && !isDraggingActive) {
-            val damped = (edgeOverscrollX.value + available.x * 0.24f).coerceIn(-96f, 96f)
-            scope.launch { edgeOverscrollX.snapTo(damped) }
+            edgeSettleJob?.cancel()
+            val damped = (liveEdgeOverscrollX + available.x * 0.24f).coerceIn(-96f, 96f)
+            liveEdgeOverscrollX = damped
             return Offset(available.x * 0.45f, 0f)
           }
           return Offset.Zero
         }
 
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-          if (edgeOverscrollX.value != 0f) {
-            edgeOverscrollX.animateTo(
-              targetValue = 0f,
-              initialVelocity = (available.x * 0.14f).coerceIn(-800f, 800f),
-              animationSpec = MonoMotion.PagerSpring,
-            )
+          val startX = liveEdgeOverscrollX
+          if (startX != 0f) {
+            edgeSettleJob?.cancel()
+            edgeSettleJob =
+              scope.launch {
+                edgeOverscrollX.snapTo(startX)
+                edgeOverscrollX.animateTo(
+                  targetValue = 0f,
+                  initialVelocity = (available.x * 0.14f).coerceIn(-800f, 800f),
+                  animationSpec = MonoMotion.PagerSpring,
+                ) {
+                  liveEdgeOverscrollX = value
+                }
+                liveEdgeOverscrollX = 0f
+              }
           }
           return super.onPostFling(consumed, available)
         }
@@ -576,9 +665,6 @@ fun HomeScreen(
     onRequestedPageHandled()
   }
 
-  var accumulatedSwipeUp by remember { mutableFloatStateOf(0f) }
-  var isDraggingDownForSearch by remember { mutableStateOf(false) }
-
   Box(
     modifier =
       modifier
@@ -589,28 +675,34 @@ fun HomeScreen(
         }
         .pointerInput(isDraggingActive) {
           if (isDraggingActive) return@pointerInput
+          val velocityTracker = VelocityTracker()
           detectVerticalDragGestures(
             onDragStart = {
+              velocityTracker.resetTracking()
               accumulatedSwipeUp = 0f
               isDraggingDownForSearch = false
             },
             onDragEnd = {
+              val velocityY = velocityTracker.calculateVelocity().y
               when {
-                isDraggingDownForSearch -> onSearchDragEnd()
+                isDraggingDownForSearch -> onSearchDragEnd(velocityY)
                 accumulatedSwipeUp < -80f -> {
-                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                  onOpenDrawer(false)
+                  if (uiState.settings.swipeUpAction != GestureAction.NONE) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTriggerSwipeUpGesture()
+                  }
                 }
               }
               accumulatedSwipeUp = 0f
               isDraggingDownForSearch = false
             },
             onDragCancel = {
-              if (isDraggingDownForSearch) onSearchDragEnd()
+              if (isDraggingDownForSearch) onSearchDragEnd(0f)
               accumulatedSwipeUp = 0f
               isDraggingDownForSearch = false
             },
-            onVerticalDrag = { _, dragAmount ->
+            onVerticalDrag = { change, dragAmount ->
+              velocityTracker.addPosition(change.uptimeMillis, change.position)
               if (dragAmount > 0f || isDraggingDownForSearch) {
                 isDraggingDownForSearch = true
                 onSearchDragDelta(dragAmount)
@@ -630,49 +722,101 @@ fun HomeScreen(
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       // Clean top clearance reserved strictly for the centered Origin Island capsule (no flanking buttons).
-      Spacer(modifier = Modifier.height(60.dp))
+      Spacer(modifier = Modifier.height(66.dp))
+
+      // Defer preloading adjacent heavy widget/library pages until after frame 1 commits.
+      var allowPagerPreload by remember { mutableStateOf(false) }
+      LaunchedEffect(Unit) {
+        withFrameNanos { }
+        allowPagerPreload = true
+      }
 
       // Main 3D perspective HorizontalPager with elastic edge overscroll.
       // Locks horizontal paging when App Library search keyboard is active so the page never shifts off-screen.
       HorizontalPager(
         state = pagerState,
+        key = { it },
         userScrollEnabled = !isDraggingActive && !isAppLibraryImeLocked,
         flingBehavior = pagerFlingBehavior,
-        beyondViewportPageCount = 1,
+        beyondViewportPageCount = if (allowPagerPreload) 1 else 0,
         modifier =
           Modifier.weight(1f)
             .fillMaxWidth()
             .widthIn(max = 600.dp)
+            .nestedScroll(spotlightNestedScroll)
             .nestedScroll(pagerOverscrollConnection)
-            .graphicsLayer { translationX = edgeOverscrollX.value },
+            .graphicsLayer { translationX = liveEdgeOverscrollX },
       ) { pageIndex ->
         Box(
           modifier =
             Modifier.fillMaxSize().graphicsLayer {
-              val signedOffset =
-                ((pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction)
-                  .coerceIn(-1f, 1f)
+              val rawOffset =
+                (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
+              val signedOffset = rawOffset.coerceIn(-1f, 1f)
               val absOffset = signedOffset.absoluteValue
-              val pageScale = lerp(1.0f, 0.90f, absOffset)
-              cameraDistance = 14f * density.density
-              rotationY = signedOffset * -8f
-              scaleX = pageScale
-              scaleY = pageScale
-              alpha = lerp(1.0f, 0.50f, absOffset)
-              translationX = signedOffset * -20f
-              translationY = absOffset * 10f
+              when {
+                // Settled active page: skip perspective matrix & transforms entirely for zero idle GPU cost.
+                absOffset < 0.001f -> {
+                  rotationY = 0f
+                  scaleX = 1f
+                  scaleY = 1f
+                  alpha = 1f
+                  translationX = 0f
+                  translationY = 0f
+                }
+                // Off-screen preloaded page: cull overdraw cleanly behind visible page.
+                absOffset >= 0.999f -> {
+                  rotationY = 0f
+                  scaleX = 0.90f
+                  scaleY = 0.90f
+                  alpha = 0f
+                  translationX = 0f
+                  translationY = 0f
+                }
+                else -> {
+                  val eased = absOffset * absOffset * (3f - 2f * absOffset)
+                  val pageScale = lerp(1.0f, 0.90f, eased)
+                  cameraDistance = 14f * this.density
+                  rotationY = signedOffset * -7.5f
+                  scaleX = pageScale
+                  scaleY = pageScale
+                  alpha = lerp(1.0f, 0.42f, eased)
+                  translationX = signedOffset * (-size.width * 0.038f)
+                  translationY = eased * (10f * this.density)
+                }
+              }
             },
         ) {
           when {
             pageIndex == 0 -> {
               TodayWidgetsPage(
                 uiState = uiState,
+                appWidgetHost = appWidgetHost,
+                getAppWidgetInfo = getAppWidgetInfo,
                 onLaunchApp = onLaunchApp,
                 onRefreshWeather = onRefreshWeather,
                 onOpenWeatherCityPicker = onOpenWeatherCityPicker,
                 onPickCollagePhotos = onPickCollagePhotos,
                 onRemoveCollagePhoto = onRemoveCollagePhoto,
                 onEnterEditMode = onEnterEditMode,
+                onOpenWidgetPicker = onOpenWidgetPicker,
+                onToggleTodayStackCard = onToggleTodayStackCard,
+                onMoveTodayStackCard = onMoveTodayStackCard,
+                onRemoveBuiltInWidget = onRemoveBuiltInWidget,
+                onResizeBuiltInWidget = onResizeBuiltInWidget,
+                onMoveBuiltInWidget = onMoveBuiltInWidget,
+                onUpdateBuiltInNote = onUpdateBuiltInNote,
+                onRemoveAppWidget = onRemoveAppWidget,
+                onResizeAppWidget = onResizeAppWidget,
+                onMoveAppWidget = onMoveAppWidget,
+                onOpenCalendar = onOpenCalendar,
+                onRequestCalendarPermission = onRequestCalendarPermission,
+                onRequestBluetoothPermission = onRequestBluetoothPermission,
+                onRequestNotificationAccess = onRequestNotificationAccess,
+                onOpenRecorder = onOpenRecorder,
+                onToggleMediaPlayback = onToggleMediaPlayback,
+                onSkipNext = onSkipNext,
+                onSkipPrevious = onSkipPrevious,
               )
             }
             pageIndex == heroPagerIdx -> {
@@ -697,9 +841,42 @@ fun HomeScreen(
                 onOpenSettings = onOpenSettings,
                 onRefreshWeather = onRefreshWeather,
                 onOpenWeatherCityPicker = onOpenWeatherCityPicker,
+                onOpenCalendar = onOpenCalendar,
                 onRequestHealthPermission = onRequestHealthPermission,
                 onToggleMediaPlayback = onToggleMediaPlayback,
                 onOpenOriginIsland = onOpenOriginIsland,
+                onLaunchApp = onLaunchApp,
+                onShowQuickAction = onShowQuickAction,
+                onDoubleTapEmptySpace = {
+                  if (uiState.settings.doubleTapAction != GestureAction.NONE) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTriggerDoubleTapGesture()
+                  }
+                },
+                homeWidgetsSlot = {
+                  PlacedWidgetsSection(
+                    uiState = uiState,
+                    placementFilter = WidgetPlacementTarget.HOME,
+                    appWidgetHost = appWidgetHost,
+                    getAppWidgetInfo = getAppWidgetInfo,
+                    onRemoveBuiltInWidget = onRemoveBuiltInWidget,
+                    onResizeBuiltInWidget = onResizeBuiltInWidget,
+                    onMoveBuiltInWidget = onMoveBuiltInWidget,
+                    onUpdateBuiltInNote = onUpdateBuiltInNote,
+                    onRemoveAppWidget = onRemoveAppWidget,
+                    onResizeAppWidget = onResizeAppWidget,
+                    onMoveAppWidget = onMoveAppWidget,
+                    onOpenCalendar = onOpenCalendar,
+                    onRequestCalendarPermission = onRequestCalendarPermission,
+                    onRequestBluetoothPermission = onRequestBluetoothPermission,
+                    onRequestNotificationAccess = onRequestNotificationAccess,
+                    onOpenRecorder = onOpenRecorder,
+                    onToggleMediaPlayback = onToggleMediaPlayback,
+                    onSkipNext = onSkipNext,
+                    onSkipPrevious = onSkipPrevious,
+                    onPickCollagePhotos = onPickCollagePhotos,
+                  )
+                },
               )
             }
             pageIndex == libraryPagerIdx -> {
@@ -708,6 +885,7 @@ fun HomeScreen(
                 allApps = uiState.allApps,
                 iconSizeDp = uiState.settings.iconSizeDp.coerceIn(48f, 56f),
                 onLaunchApp = onLaunchApp,
+                onExpandCategory = { cat -> onExpandAppLibraryCategory(cat.name) },
                 onSearchFocusedChanged = { focused -> isAppLibrarySearchFocused = focused },
               )
             }
@@ -726,6 +904,8 @@ fun HomeScreen(
                 tokens = pageTokens,
                 appsByPackage = uiState.appsByPackage,
                 foldersById = uiState.foldersById,
+                fallbackApps = uiState.allApps,
+                dockPackages = uiState.settings.dockPackages,
                 gridPreset = uiState.settings.gridPreset,
                 iconSizeDp = uiState.settings.iconSizeDp,
                 showWeatherWidget = showWeatherHere,
@@ -797,8 +977,14 @@ fun HomeScreen(
                 onRefreshWeather = onRefreshWeather,
                 onOpenWeatherCityPicker = onOpenWeatherCityPicker,
                 onLaunchApp = onLaunchApp,
+                onShowQuickAction = onShowQuickAction,
                 onEnterEditMode = onEnterEditMode,
-                onBrowseApps = { onOpenDrawer(false) },
+                onDoubleTapEmptySpace = {
+                  if (uiState.settings.doubleTapAction != GestureAction.NONE) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTriggerDoubleTapGesture()
+                  }
+                },
               )
             }
           }
@@ -819,7 +1005,10 @@ fun HomeScreen(
           FloatingLiquidGlassPagePill(
             pageCount = totalPages,
             currentPage = pagerState.currentPage,
-            currentPageOffsetFraction = pagerState.currentPageOffsetFraction,
+            pageFractionProvider = {
+              (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                .coerceIn(0f, (totalPages - 1).coerceAtLeast(0).toFloat())
+            },
             onSelectPage = { index ->
               scope.launch {
                 pagerState.animateScrollToPage(
@@ -837,31 +1026,44 @@ fun HomeScreen(
             },
           )
 
-          // Subtle swipe-up drawer handle.
-          Row(
-            modifier =
-              Modifier.clip(RoundedCornerShape(16.dp))
-                .clickable(
-                  interactionSource = remember { MutableInteractionSource() },
-                  indication = ripple(bounded = true, color = glass.accentCyan.copy(alpha = 0.25f)),
-                  onClick = { onOpenDrawer(false) },
-                )
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .testTag("home_drawer_handle"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.KeyboardArrowUp,
-              contentDescription = stringResource(R.string.cd_open_drawer),
-              tint = glass.textSecondary.copy(alpha = 0.72f),
-              modifier = Modifier.size(14.dp),
-            )
-            Text(
-              text = stringResource(R.string.home_swipe_up_hint),
-              style = MaterialTheme.typography.labelSmall,
-              color = glass.textSecondary.copy(alpha = 0.72f),
-            )
+          // Subtle swipe-up gesture handle reflecting the user's configured swipe-up action.
+          val swipeHintRes =
+            when (uiState.settings.swipeUpAction) {
+              GestureAction.NONE -> null
+              GestureAction.OPEN_APP_DRAWER -> R.string.home_swipe_up_hint
+              GestureAction.OPEN_SEARCH -> R.string.home_swipe_up_hint_search
+              GestureAction.EXPAND_NOTIFICATIONS -> R.string.home_swipe_up_hint_notifications
+              GestureAction.LOCK_SCREEN -> R.string.home_swipe_up_hint_lock
+              GestureAction.OPEN_SETTINGS -> R.string.home_swipe_up_hint_settings
+              GestureAction.OPEN_CONTROL_SHEET -> R.string.home_swipe_up_hint_controls
+              GestureAction.OPEN_RECENTS -> R.string.home_swipe_up_hint_recents
+            }
+          if (swipeHintRes != null) {
+            Row(
+              modifier =
+                Modifier.clip(RoundedCornerShape(16.dp))
+                  .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(bounded = true, color = glass.accentCyan.copy(alpha = 0.25f)),
+                    onClick = onTriggerSwipeUpGesture,
+                  )
+                  .padding(horizontal = 14.dp, vertical = 4.dp)
+                  .testTag("home_drawer_handle"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.KeyboardArrowUp,
+                contentDescription = stringResource(swipeHintRes),
+                tint = glass.textSecondary.copy(alpha = 0.72f),
+                modifier = Modifier.size(14.dp),
+              )
+              Text(
+                text = stringResource(swipeHintRes),
+                style = MaterialTheme.typography.labelSmall,
+                color = glass.textSecondary.copy(alpha = 0.72f),
+              )
+            }
           }
 
           Spacer(modifier = Modifier.height(6.dp))
@@ -942,11 +1144,12 @@ fun HomeScreen(
           val iconDp = uiState.settings.iconSizeDp.coerceIn(48f, 60f).dp
           Box(
             modifier =
-              Modifier.offset { IntOffset(drawTopLeft.x.roundToInt(), drawTopLeft.y.roundToInt()) }
-                .graphicsLayer {
-                  scaleX = liftScale
-                  scaleY = liftScale
-                }
+              Modifier.graphicsLayer {
+                translationX = drawTopLeft.x
+                translationY = drawTopLeft.y
+                scaleX = liftScale
+                scaleY = liftScale
+              }
                 .shadow(
                   elevation = 22.dp,
                   shape = RoundedCornerShape(18.dp),
@@ -968,11 +1171,12 @@ fun HomeScreen(
           val iconDp = uiState.settings.iconSizeDp.coerceIn(48f, 60f).dp
           Box(
             modifier =
-              Modifier.offset { IntOffset(drawTopLeft.x.roundToInt(), drawTopLeft.y.roundToInt()) }
-                .graphicsLayer {
-                  scaleX = liftScale
-                  scaleY = liftScale
-                }
+              Modifier.graphicsLayer {
+                translationX = drawTopLeft.x
+                translationY = drawTopLeft.y
+                scaleX = liftScale
+                scaleY = liftScale
+              }
                 .zIndex(99f),
           ) {
             FolderPreviewTile(
@@ -980,6 +1184,7 @@ fun HomeScreen(
               apps = floatingItem.previewApps,
               iconSize = iconDp,
               isMergeHighlighted = true,
+              enableLiquidTouch = false,
               onClick = {},
             )
           }
@@ -989,9 +1194,10 @@ fun HomeScreen(
           val hDp = with(density) { floatingItem.originRect.height.toDp() }
           Box(
             modifier =
-              Modifier.offset { IntOffset(drawTopLeft.x.roundToInt(), drawTopLeft.y.roundToInt()) }
-                .size(width = wDp, height = hDp)
+              Modifier.size(width = wDp, height = hDp)
                 .graphicsLayer {
+                  translationX = drawTopLeft.x
+                  translationY = drawTopLeft.y
                   scaleX = liftScale
                   scaleY = liftScale
                   alpha = 0.94f
@@ -1086,13 +1292,41 @@ private fun HeroHomePage(
   onOpenSettings: () -> Unit,
   onRefreshWeather: () -> Unit,
   onOpenWeatherCityPicker: () -> Unit,
+  onOpenCalendar: () -> Unit,
   onRequestHealthPermission: () -> Unit,
   onToggleMediaPlayback: () -> Unit,
   onOpenOriginIsland: () -> Unit,
+  onLaunchApp: (AppEntry, Rect) -> Unit,
+  onShowQuickAction: (HomeQuickActionRequest) -> Unit,
+  onDoubleTapEmptySpace: () -> Unit,
+  homeWidgetsSlot: @Composable () -> Unit = {},
 ) {
   val haptics = LocalHapticFeedback.current
   val settings = uiState.settings
   val status = uiState.systemStatus
+
+  val heroFavoriteApps =
+    remember(uiState.allApps, uiState.dockApps, uiState.pinnedApps) {
+      val dockPkgs = uiState.dockApps.map { it.packageName }.toSet()
+      val seenPkgs = HashSet<String>()
+      val seenLabels = HashSet<String>()
+      val candidates = uiState.pinnedApps + uiState.allApps
+      buildList {
+        for (app in candidates) {
+          if (app.packageName in dockPkgs) continue
+          val normLabel =
+            app.label
+              .replace(Regex("[\\u200B-\\u200D\\uFEFF\\u00A0]"), " ")
+              .replace(Regex("\\s+"), " ")
+              .trim()
+              .lowercase()
+          if (seenPkgs.add(app.packageName) && (normLabel.isEmpty() || seenLabels.add(normLabel))) {
+            add(app)
+            if (size >= 16) break
+          }
+        }
+      }
+    }
 
   Column(
     modifier =
@@ -1102,6 +1336,7 @@ private fun HeroHomePage(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
           onClick = {},
+          onDoubleClick = onDoubleTapEmptySpace,
           onLongClick = {
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             onEnterEditMode()
@@ -1114,106 +1349,225 @@ private fun HeroHomePage(
   ) {
     Spacer(modifier = Modifier.height(4.dp))
 
-    settings.heroWidgetOrder.forEach { kind ->
-      val visible =
-        when (kind) {
-          HomeWidgetKind.CLOCK -> settings.showClockWidget || settings.showBatteryWidget
-          HomeWidgetKind.WEATHER -> settings.weatherPlacement == WeatherPlacement.HERO
-          HomeWidgetKind.HEALTH -> settings.showHealthWidget
-          HomeWidgetKind.MUSIC -> settings.showMusicWidget
-          HomeWidgetKind.QUICK_STATS -> settings.showQuickStatsWidget
+    val anyHeroWidgetVisible =
+      settings.heroWidgetOrder.isNotEmpty() &&
+        (settings.showClockWidget ||
+          settings.showBatteryWidget ||
+          settings.weatherPlacement == WeatherPlacement.HERO ||
+          settings.showHealthWidget ||
+          settings.showMusicWidget ||
+          settings.showQuickStatsWidget)
+
+    val useCombinedTopRow =
+      (settings.showClockWidget || settings.showBatteryWidget) &&
+        settings.weatherPlacement == WeatherPlacement.HERO
+
+    if (useCombinedTopRow) {
+      // Sleek frosted Dark 3D Liquid Glass Clock/Weather card + compact swipeable Today Stack.
+      HeroTopWidgetsRow(
+        uiState = uiState,
+        onRefreshWeather = onRefreshWeather,
+        onOpenWeatherCityPicker = onOpenWeatherCityPicker,
+        onOpenCalendar = onOpenCalendar,
+      )
+      // Still render any extra user-enabled hero cards below (Health, Music, Quick Stats).
+      settings.heroWidgetOrder.forEach { kind ->
+        val visible =
+          when (kind) {
+            HomeWidgetKind.HEALTH -> settings.showHealthWidget
+            HomeWidgetKind.MUSIC -> settings.showMusicWidget
+            HomeWidgetKind.QUICK_STATS -> settings.showQuickStatsWidget
+            else -> false
+          }
+        AnimatedVisibility(
+          visible = visible,
+          enter = fadeIn(MonoMotion.SheetSpring) + scaleIn(initialScale = 0.92f, animationSpec = MonoMotion.SheetSpring),
+          exit = fadeOut(MonoMotion.SheetSpring) + scaleOut(targetScale = 0.84f, animationSpec = MonoMotion.SheetSpring),
+        ) {
+          when (kind) {
+            HomeWidgetKind.HEALTH ->
+              HealthGlassWidget(
+                health = uiState.health,
+                onRequestPermission = onRequestHealthPermission,
+              )
+            HomeWidgetKind.MUSIC ->
+              MusicOriginGlassWidget(
+                island = uiState.originIsland,
+                onToggleMediaPlayback = onToggleMediaPlayback,
+                onOpenOriginIsland = onOpenOriginIsland,
+              )
+            HomeWidgetKind.QUICK_STATS ->
+              QuickStatsGlassWidget(
+                appCount = uiState.allApps.size,
+                pinnedCount = uiState.pinnedApps.size,
+                onOpenDrawer = onOpenDrawer,
+                onOpenSettings = onOpenSettings,
+              )
+            else -> Unit
+          }
         }
-
-      AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(MonoMotion.SheetSpring) + scaleIn(initialScale = 0.92f, animationSpec = MonoMotion.SheetSpring),
-        exit = fadeOut(MonoMotion.SheetSpring) + scaleOut(targetScale = 0.84f, animationSpec = MonoMotion.SheetSpring),
-      ) {
-        var latestBounds by remember { mutableStateOf(Rect.Zero) }
-        val isBeingDragged = draggingWidgetKind == kind
-
-        val widthModifier =
-          if (kind == HomeWidgetKind.WEATHER && settings.weatherWidgetSize == WeatherWidgetSize.COMPACT) {
-            Modifier.fillMaxWidth(0.54f)
-          } else {
-            Modifier.fillMaxWidth()
+      }
+    } else if (!anyHeroWidgetVisible) {
+      HeroTopWidgetsRow(
+        uiState = uiState,
+        onRefreshWeather = onRefreshWeather,
+        onOpenWeatherCityPicker = onOpenWeatherCityPicker,
+        onOpenCalendar = onOpenCalendar,
+      )
+    } else {
+      settings.heroWidgetOrder.forEach { kind ->
+        val visible =
+          when (kind) {
+            HomeWidgetKind.CLOCK -> settings.showClockWidget || settings.showBatteryWidget
+            HomeWidgetKind.WEATHER -> settings.weatherPlacement == WeatherPlacement.HERO
+            HomeWidgetKind.HEALTH -> settings.showHealthWidget
+            HomeWidgetKind.MUSIC -> settings.showMusicWidget
+            HomeWidgetKind.QUICK_STATS -> settings.showQuickStatsWidget
           }
 
-        Box(
-          modifier = Modifier.fillMaxWidth(),
-          contentAlignment =
+        val widgetSlotContent: @Composable () -> Unit = {
+          var latestBounds by remember { mutableStateOf(Rect.Zero) }
+          val isBeingDragged = draggingWidgetKind == kind
+
+          val widthModifier =
             if (kind == HomeWidgetKind.WEATHER && settings.weatherWidgetSize == WeatherWidgetSize.COMPACT) {
-              Alignment.CenterStart
+              Modifier.fillMaxWidth(0.54f)
             } else {
-              Alignment.Center
-            },
-        ) {
+              Modifier.fillMaxWidth()
+            }
+
           Box(
-            modifier =
-              widthModifier
-                .onGloballyPositioned { coords ->
-                  val r = coords.boundsInRoot()
-                  latestBounds = r
-                  onWidgetBoundsChanged(kind, r)
-                }
-                .graphicsLayer {
-                  alpha = if (isBeingDragged) 0.22f else 1.0f
-                }
-                .pointerInput(kind) {
-                  detectDragGesturesAfterLongPress(
-                    onDragStart = { startOffset ->
-                      onStartWidgetDrag(kind, latestBounds, startOffset)
-                    },
-                    onDragEnd = { onWidgetDragEnd() },
-                    onDragCancel = { onWidgetDragEnd() },
-                    onDrag = { change, dragAmount ->
-                      change.consume()
-                      onWidgetDrag(dragAmount)
-                    },
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment =
+              if (kind == HomeWidgetKind.WEATHER && settings.weatherWidgetSize == WeatherWidgetSize.COMPACT) {
+                Alignment.CenterStart
+              } else {
+                Alignment.Center
+              },
+          ) {
+            Box(
+              modifier =
+                widthModifier
+                  .onGloballyPositioned { coords ->
+                    val r = coords.boundsInRoot()
+                    latestBounds = r
+                    onWidgetBoundsChanged(kind, r)
+                  }
+                  .graphicsLayer {
+                    alpha = if (isBeingDragged) 0.22f else 1.0f
+                  }
+                  .pointerInput(kind) {
+                    detectDragGesturesAfterLongPress(
+                      onDragStart = { startOffset ->
+                        onStartWidgetDrag(kind, latestBounds, startOffset)
+                      },
+                      onDragEnd = { onWidgetDragEnd() },
+                      onDragCancel = { onWidgetDragEnd() },
+                      onDrag = { change, dragAmount ->
+                        change.consume()
+                        onWidgetDrag(dragAmount)
+                      },
+                    )
+                  },
+            ) {
+              when (kind) {
+                HomeWidgetKind.CLOCK ->
+                  ClockBatteryGlassWidget(
+                    status = status,
+                    showClock = settings.showClockWidget,
+                    showBattery = settings.showBatteryWidget,
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                HomeWidgetKind.WEATHER ->
+                  WeatherGlassWidget(
+                    weather = uiState.weather,
+                    size = settings.weatherWidgetSize,
+                    onRefresh = onRefreshWeather,
+                    onOpenCityPicker = onOpenWeatherCityPicker,
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                HomeWidgetKind.HEALTH ->
+                  HealthGlassWidget(
+                    health = uiState.health,
+                    onRequestPermission = onRequestHealthPermission,
+                  )
+                HomeWidgetKind.MUSIC ->
+                  MusicOriginGlassWidget(
+                    island = uiState.originIsland,
+                    onToggleMediaPlayback = onToggleMediaPlayback,
+                    onOpenOriginIsland = onOpenOriginIsland,
+                  )
+                HomeWidgetKind.QUICK_STATS ->
+                  QuickStatsGlassWidget(
+                    appCount = uiState.allApps.size,
+                    pinnedCount = uiState.pinnedApps.size,
+                    onOpenDrawer = onOpenDrawer,
+                    onOpenSettings = onOpenSettings,
+                  )
+              }
+            }
+          }
+        }
+
+        if (kind == HomeWidgetKind.CLOCK || kind == HomeWidgetKind.WEATHER) {
+          if (visible) widgetSlotContent()
+        } else {
+          AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(MonoMotion.SheetSpring) + scaleIn(initialScale = 0.92f, animationSpec = MonoMotion.SheetSpring),
+            exit = fadeOut(MonoMotion.SheetSpring) + scaleOut(targetScale = 0.84f, animationSpec = MonoMotion.SheetSpring),
+          ) {
+            widgetSlotContent()
+          }
+        }
+      }
+    }
+
+    if (heroFavoriteApps.isNotEmpty()) {
+      Spacer(modifier = Modifier.height(6.dp))
+      val iconSize = settings.iconSizeDp.coerceIn(48f, 58f).dp
+      val rows = heroFavoriteApps.chunked(4)
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        rows.forEach { rowApps ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            rowApps.forEach { app ->
+              val tileBounds = remember(app.packageName) { arrayOf(Rect.Zero) }
+              LauncherAppIconTile(
+                app = app,
+                iconSize = iconSize,
+                showLabel = true,
+                enableLiquidTouch = true,
+                onClick = { onLaunchApp(app, tileBounds[0]) },
+                onLongClick = {
+                  onShowQuickAction(
+                    HomeQuickActionRequest(
+                      source = QuickActionSource.HOME_GRID,
+                      anchorRect = tileBounds[0],
+                      app = app,
+                    ),
                   )
                 },
-          ) {
-            when (kind) {
-              HomeWidgetKind.CLOCK ->
-                ClockBatteryGlassWidget(
-                  status = status,
-                  showClock = settings.showClockWidget,
-                  showBattery = settings.showBatteryWidget,
-                  modifier = Modifier.fillMaxWidth(),
-                )
-              HomeWidgetKind.WEATHER ->
-                WeatherGlassWidget(
-                  weather = uiState.weather,
-                  size = settings.weatherWidgetSize,
-                  onRefresh = onRefreshWeather,
-                  onOpenCityPicker = onOpenWeatherCityPicker,
-                  modifier = Modifier.fillMaxWidth(),
-                )
-              HomeWidgetKind.HEALTH ->
-                HealthGlassWidget(
-                  health = uiState.health,
-                  onRequestPermission = onRequestHealthPermission,
-                )
-              HomeWidgetKind.MUSIC ->
-                MusicOriginGlassWidget(
-                  island = uiState.originIsland,
-                  onToggleMediaPlayback = onToggleMediaPlayback,
-                  onOpenOriginIsland = onOpenOriginIsland,
-                )
-              HomeWidgetKind.QUICK_STATS ->
-                QuickStatsGlassWidget(
-                  appCount = uiState.allApps.size,
-                  pinnedCount = uiState.pinnedApps.size,
-                  onOpenDrawer = onOpenDrawer,
-                  onOpenSettings = onOpenSettings,
-                )
+                onBoundsChanged = { rect -> tileBounds[0] = rect },
+                modifier = Modifier.weight(1f),
+              )
+            }
+            repeat(4 - rowApps.size) {
+              Spacer(modifier = Modifier.weight(1f))
             }
           }
         }
       }
     }
 
-    Spacer(modifier = Modifier.height(64.dp))
+    homeWidgetsSlot()
+
+    Spacer(modifier = Modifier.height(84.dp))
   }
 }
 
@@ -1223,6 +1577,8 @@ private fun PinnedAppsHomePage(
   tokens: List<String>,
   appsByPackage: Map<String, AppEntry>,
   foldersById: Map<String, HomeFolder>,
+  fallbackApps: List<AppEntry>,
+  dockPackages: List<String>,
   gridPreset: GridPreset,
   iconSizeDp: Float,
   showWeatherWidget: Boolean,
@@ -1246,14 +1602,28 @@ private fun PinnedAppsHomePage(
   onRefreshWeather: () -> Unit,
   onOpenWeatherCityPicker: () -> Unit,
   onLaunchApp: (AppEntry, Rect) -> Unit,
+  onShowQuickAction: (HomeQuickActionRequest) -> Unit,
   onEnterEditMode: () -> Unit,
-  onBrowseApps: () -> Unit,
+  onDoubleTapEmptySpace: () -> Unit,
 ) {
   val glass = MonoGlass
   val haptics = LocalHapticFeedback.current
   val cols = gridPreset.columns
   val rows = gridPreset.rows
   val visibleSlotCount = maxOf(tokens.size, if (showDropSlots) minOf(cols * rows, tokens.size + cols) else tokens.size)
+
+  val fallbackGridApps =
+    remember(fallbackApps, dockPackages, cols, rows) {
+      val excluded = dockPackages.toHashSet()
+      val seenLabels = HashSet<String>()
+      fallbackApps.filter { app ->
+        app.packageName !in excluded &&
+          run {
+            val norm = app.label.replace(Regex("\\s+"), " ").trim().lowercase()
+            norm.isEmpty() || seenLabels.add(norm)
+          }
+      }.take(cols * rows)
+    }
 
   Box(
     modifier =
@@ -1262,6 +1632,7 @@ private fun PinnedAppsHomePage(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
           onClick = {},
+          onDoubleClick = onDoubleTapEmptySpace,
           onLongClick = {
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             onEnterEditMode()
@@ -1269,83 +1640,72 @@ private fun PinnedAppsHomePage(
         ),
   ) {
     if (tokens.isEmpty() && !showWeatherWidget && !showDropSlots) {
-      Box(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center,
+      // Never show an empty "Your Glass Canvas" card — immediately populate with crisp 3D squircle glass icons.
+      val iconSize = iconSizeDp.coerceIn(48f, 58f).dp
+      Column(
+        modifier =
+          Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
-        LiquidGlassSurface(
-          shape = RoundedCornerShape(28.dp),
-          shadowElevation = 14.dp,
-          strongAuroraBorder = true,
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 30.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-          ) {
-            Box(
-              modifier =
-                Modifier.size(56.dp)
-                  .clip(CircleShape)
-                  .background(
-                    Brush.linearGradient(
-                      listOf(glass.accentCyan.copy(alpha = 0.24f), glass.accentViolet.copy(alpha = 0.24f)),
-                    ),
-                  )
-                  .border(1.dp, glass.auroraBorderBrush, CircleShape),
-              contentAlignment = Alignment.Center,
-            ) {
-              Icon(
-                imageVector = Icons.Outlined.GridView,
-                contentDescription = null,
-                tint = glass.textPrimary,
-                modifier = Modifier.size(26.dp),
-              )
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-              text = stringResource(R.string.home_pinned_empty_title),
-              style = MaterialTheme.typography.headlineSmall,
-              color = glass.textPrimary,
-              textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-              text = stringResource(R.string.home_pinned_empty_subtitle),
-              style = MaterialTheme.typography.bodyMedium,
-              color = glass.textSecondary,
-              textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(20.dp))
+        if (fallbackGridApps.isNotEmpty()) {
+          fallbackGridApps.chunked(cols).forEach { rowApps ->
             Row(
-              modifier =
-                Modifier.clip(RoundedCornerShape(22.dp))
-                  .background(
-                    Brush.linearGradient(
-                      listOf(glass.accentCyan.copy(alpha = 0.28f), glass.accentViolet.copy(alpha = 0.26f)),
-                    ),
-                  )
-                  .border(1.dp, glass.auroraBorderBrush, RoundedCornerShape(22.dp))
-                  .clickable(onClick = onBrowseApps)
-                  .padding(horizontal = 20.dp, vertical = 12.dp)
-                  .testTag("empty_pinned_browse_button"),
-              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Icon(
-                imageVector = Icons.Rounded.Apps,
-                contentDescription = null,
-                tint = glass.textPrimary,
-                modifier = Modifier.size(18.dp),
-              )
-              Text(
-                text = stringResource(R.string.home_open_drawer_action),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = glass.textPrimary,
-              )
+              rowApps.forEach { app ->
+                val tileBounds = remember(app.packageName) { arrayOf(Rect.Zero) }
+                LauncherAppIconTile(
+                  app = app,
+                  iconSize = iconSize,
+                  showLabel = true,
+                  enableLiquidTouch = true,
+                  onClick = { onLaunchApp(app, tileBounds[0]) },
+                  onLongClick = {
+                    onShowQuickAction(
+                      HomeQuickActionRequest(
+                        source = QuickActionSource.HOME_GRID,
+                        anchorRect = tileBounds[0],
+                        app = app,
+                      ),
+                    )
+                  },
+                  onBoundsChanged = { rect -> tileBounds[0] = rect },
+                  modifier = Modifier.weight(1f),
+                )
+              }
+              repeat(cols - rowApps.size) {
+                Spacer(modifier = Modifier.weight(1f))
+              }
+            }
+          }
+        } else {
+          // Ultra-brief glass squircle cold-load shimmer slots before PackageManager completes.
+          repeat(4) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              repeat(cols) {
+                Box(
+                  modifier = Modifier.weight(1f),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Box(
+                    modifier =
+                      Modifier.size(iconSize)
+                        .clip(RoundedCornerShape(iconSize * 0.23f))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(0.75.dp, glass.subtleFrostBorderBrush, RoundedCornerShape(iconSize * 0.23f)),
+                  )
+                }
+              }
             }
           }
         }
+        Spacer(modifier = Modifier.height(36.dp))
       }
     } else {
       Column(
@@ -1355,7 +1715,7 @@ private fun PinnedAppsHomePage(
             .padding(horizontal = 16.dp, vertical = 6.dp),
       ) {
         if (showWeatherWidget) {
-          var weatherBounds by remember { mutableStateOf(Rect.Zero) }
+          val weatherBounds = remember { arrayOf(Rect.Zero) }
           Box(
             modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
             contentAlignment =
@@ -1370,11 +1730,11 @@ private fun PinnedAppsHomePage(
               modifier =
                 (if (weatherSize == WeatherWidgetSize.COMPACT) Modifier.fillMaxWidth(0.54f)
                 else Modifier.fillMaxWidth())
-                  .onGloballyPositioned { coords -> weatherBounds = coords.boundsInRoot() }
+                  .onGloballyPositioned { coords -> weatherBounds[0] = coords.boundsInRoot() }
                   .graphicsLayer { alpha = if (draggingPinnedWeather) 0.22f else 1.0f }
                   .pointerInput(Unit) {
                     detectDragGesturesAfterLongPress(
-                      onDragStart = { startOffset -> onStartWeatherDrag(weatherBounds, startOffset) },
+                      onDragStart = { startOffset -> onStartWeatherDrag(weatherBounds[0], startOffset) },
                       onDragEnd = { onWeatherDragEnd() },
                       onDragCancel = { onWeatherDragEnd() },
                       onDrag = { change, dragAmount ->
@@ -1403,7 +1763,7 @@ private fun PinnedAppsHomePage(
                 val app = appPkg?.let { appsByPackage[it] }
                 val isHovered = showDropSlots && hoveredSlotIndex == slotIndex
                 val isMergeTarget = showDropSlots && hoveredMergeSlotIndex == slotIndex
-                var slotBounds by remember { mutableStateOf(Rect.Zero) }
+                val slotBounds = remember { arrayOf(Rect.Zero) }
                 val mergeScale by
                   animateFloatAsState(
                     targetValue = if (isMergeTarget) 1.08f else 1.0f,
@@ -1417,7 +1777,7 @@ private fun PinnedAppsHomePage(
                       .height((iconSizeDp + 38f).dp)
                       .onGloballyPositioned { coords ->
                         val rect = coords.boundsInRoot()
-                        slotBounds = rect
+                        slotBounds[0] = rect
                         if (slotIndex < visibleSlotCount) {
                           onSlotBoundsChanged(slotIndex, rect)
                         }
@@ -1467,7 +1827,7 @@ private fun PinnedAppsHomePage(
                             .pointerInput(folder.id, slotIndex) {
                               detectDragGesturesAfterLongPress(
                                 onDragStart = { startOffset ->
-                                  onStartFolderDrag(folder, previewApps, slotIndex, slotBounds, startOffset)
+                                  onStartFolderDrag(folder, previewApps, slotIndex, slotBounds[0], startOffset)
                                 },
                                 onDragEnd = { onItemDragEnd() },
                                 onDragCancel = { onItemDragEnd() },
@@ -1492,7 +1852,7 @@ private fun PinnedAppsHomePage(
 
                     app != null -> {
                       val isDraggingThis = draggingAppPackage == app.packageName
-                      var iconBounds by remember { mutableStateOf(Rect.Zero) }
+                      val iconBounds = remember(app.packageName) { arrayOf(Rect.Zero) }
                       Box(
                         modifier =
                           Modifier.fillMaxSize()
@@ -1504,7 +1864,7 @@ private fun PinnedAppsHomePage(
                             .pointerInput(app.packageName, slotIndex) {
                               detectDragGesturesAfterLongPress(
                                 onDragStart = { startOffset ->
-                                  onStartAppDrag(app, slotIndex, slotBounds, startOffset)
+                                  onStartAppDrag(app, slotIndex, slotBounds[0], startOffset)
                                 },
                                 onDragEnd = { onItemDragEnd() },
                                 onDragCancel = { onItemDragEnd() },
@@ -1520,9 +1880,10 @@ private fun PinnedAppsHomePage(
                           iconSize = iconSizeDp.dp,
                           showLabel = true,
                           enableLongClick = false,
-                          onClick = { onLaunchApp(app, iconBounds) },
+                          enableLiquidTouch = true,
+                          onClick = { onLaunchApp(app, iconBounds[0]) },
                           onLongClick = {},
-                          onBoundsChanged = { iconBounds = it },
+                          onBoundsChanged = { iconBounds[0] = it },
                           modifier = Modifier.fillMaxSize(),
                         )
                       }
@@ -1781,26 +2142,23 @@ private fun LiquidGlassDock(
     shadowElevation = if (isDropHighlighted) 26.dp else 20.dp,
   ) {
     if (dockApps.isEmpty()) {
+      // Compact Dark 3D Liquid Glass icon placeholders strictly during initial cold-load (never a "Browse Apps" bar).
       Row(
         modifier =
           Modifier.fillMaxWidth()
-            .clickable(onClick = onOpenDrawer)
-            .padding(vertical = 18.dp, horizontal = 20.dp),
-        horizontalArrangement = Arrangement.Center,
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Icon(
-          imageVector = Icons.Rounded.Apps,
-          contentDescription = null,
-          tint = glass.accentCyan,
-          modifier = Modifier.size(20.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-          text = stringResource(R.string.home_open_drawer_action),
-          style = MaterialTheme.typography.labelLarge,
-          color = glass.textPrimary,
-        )
+        repeat(4) {
+          Box(
+            modifier =
+              Modifier.size(iconSizeDp.dp)
+                .clip(RoundedCornerShape((iconSizeDp * 0.23f).dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .border(0.75.dp, glass.subtleFrostBorderBrush, RoundedCornerShape((iconSizeDp * 0.23f).dp)),
+          )
+        }
       }
     } else {
       Row(
@@ -1853,6 +2211,7 @@ private fun LiquidGlassDock(
               showLabel = false,
               inDock = true,
               enableLongClick = false,
+              enableLiquidTouch = true,
               onClick = { onLaunchApp(app, iconBounds) },
               onLongClick = {},
               onBoundsChanged = { iconBounds = it },

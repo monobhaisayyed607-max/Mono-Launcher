@@ -55,6 +55,8 @@ data class LiquidGlassTokens(
   val isDark: Boolean,
   val glassOpacity: Float,
   val blurIntensity: Float,
+  val backdropOpacity: Float,
+  val specularHighlightOpacity: Float,
   val glassFillColor: Color,
   val glassElevatedFillColor: Color,
   val overlayScrimColor: Color,
@@ -75,7 +77,13 @@ data class LiquidGlassTokens(
 
 val LocalLiquidGlass =
   staticCompositionLocalOf {
-    buildLiquidGlassTokens(isDark = true, glassOpacity = 0.24f, blurIntensity = 0.65f)
+    buildLiquidGlassTokens(
+      isDark = true,
+      glassOpacity = 0.24f,
+      blurIntensity = 0.75f,
+      backdropOpacity = 0.80f,
+      specularHighlightOpacity = 0.75f,
+    )
   }
 
 val LocalIconStyleMode =
@@ -97,49 +105,57 @@ private fun buildLiquidGlassTokens(
   isDark: Boolean,
   glassOpacity: Float,
   blurIntensity: Float,
+  backdropOpacity: Float,
+  specularHighlightOpacity: Float,
 ): LiquidGlassTokens {
   val clampedOpacity = glassOpacity.coerceIn(0.10f, 0.58f)
   val clampedBlur = blurIntensity.coerceIn(0.0f, 1.0f)
+  val clampedBackdrop = backdropOpacity.coerceIn(0.40f, 0.95f)
+  val clampedSpecular = specularHighlightOpacity.coerceIn(0.0f, 1.0f)
+  // Scale specular highlights around default 0.75 (0.0 = matte, 0.75 = 1.0x baseline, 1.0 = ~1.33x crystal glint).
+  val specFactor = clampedSpecular / 0.75f
 
   return if (isDark) {
-    // Deep smoked translucent glass tuned strictly to ~35-45% opacity at default slider values.
-    val fillAlpha = (clampedOpacity * 0.50f + 0.24f + clampedBlur * 0.05f).coerceIn(0.35f, 0.54f)
-    val elevatedAlpha = (fillAlpha + 0.05f).coerceIn(0.40f, 0.58f)
-    val scrimAlpha = (0.50f + clampedBlur * 0.30f).coerceIn(0.44f, 0.84f)
+    // Rich smoked charcoal 3D Liquid Glass driven directly by Backdrop Opacity, Live Blur, and Specular Highlight Opacity.
+    val fillAlpha = (clampedBackdrop * 0.88f + clampedBlur * 0.08f).coerceIn(0.38f, 0.96f)
+    val elevatedAlpha = (fillAlpha + 0.07f).coerceIn(0.45f, 0.97f)
+    val scrimAlpha = (clampedBackdrop + clampedBlur * 0.06f).coerceIn(0.40f, 0.95f)
     LiquidGlassTokens(
       isDark = true,
       glassOpacity = clampedOpacity,
       blurIntensity = clampedBlur,
+      backdropOpacity = clampedBackdrop,
+      specularHighlightOpacity = clampedSpecular,
       glassFillColor = DarkGlassBase.copy(alpha = fillAlpha),
       glassElevatedFillColor = DarkGlassElevated.copy(alpha = elevatedAlpha),
       overlayScrimColor = DarkGlassOverlay.copy(alpha = scrimAlpha),
       innerSheenBrush =
         Brush.verticalGradient(
-          0.0f to Color.White.copy(alpha = 0.26f + clampedBlur * 0.06f),
-          0.09f to Color.White.copy(alpha = 0.11f),
-          0.42f to AuroraCyanDark.copy(alpha = 0.03f),
-          0.76f to AuroraVioletDark.copy(alpha = 0.035f),
-          1.0f to Color.Black.copy(alpha = 0.18f),
+          0.0f to Color.White.copy(alpha = ((0.09f + clampedBlur * 0.02f) * specFactor).coerceIn(0f, 0.24f)),
+          0.10f to Color.White.copy(alpha = (0.03f * specFactor).coerceIn(0f, 0.10f)),
+          0.44f to Color.Transparent,
+          0.78f to AuroraVioletDark.copy(alpha = (0.025f * specFactor).coerceIn(0f, 0.06f)),
+          1.0f to Color.Black.copy(alpha = 0.24f),
         ),
       auroraBorderBrush =
         Brush.linearGradient(
           colors =
             listOf(
-              Color.White.copy(alpha = 0.68f),
-              AuroraCyanDark.copy(alpha = 0.44f),
-              Color.White.copy(alpha = 0.18f),
-              AuroraVioletDark.copy(alpha = 0.42f),
-              Color.White.copy(alpha = 0.32f),
+              Color.White.copy(alpha = (0.42f * specFactor).coerceIn(0.06f, 0.80f)),
+              AuroraCyanDark.copy(alpha = (0.26f * specFactor).coerceIn(0.08f, 0.48f)),
+              Color.White.copy(alpha = (0.14f * specFactor).coerceIn(0.04f, 0.34f)),
+              AuroraVioletDark.copy(alpha = (0.24f * specFactor).coerceIn(0.08f, 0.46f)),
+              Color.White.copy(alpha = (0.20f * specFactor).coerceIn(0.05f, 0.42f)),
             ),
         ),
       subtleFrostBorderBrush =
         Brush.linearGradient(
           colors =
             listOf(
-              Color.White.copy(alpha = 0.46f),
-              AuroraCyanDark.copy(alpha = 0.24f),
-              Color.White.copy(alpha = 0.14f),
-              AuroraVioletDark.copy(alpha = 0.22f),
+              Color.White.copy(alpha = (0.30f * specFactor).coerceIn(0.05f, 0.62f)),
+              AuroraCyanDark.copy(alpha = (0.16f * specFactor).coerceIn(0.05f, 0.32f)),
+              Color.White.copy(alpha = (0.10f * specFactor).coerceIn(0.03f, 0.26f)),
+              AuroraVioletDark.copy(alpha = (0.15f * specFactor).coerceIn(0.05f, 0.30f)),
             ),
         ),
       accentCyan = AuroraCyanDark,
@@ -149,9 +165,9 @@ private fun buildLiquidGlassTokens(
       textMuted = DarkInkMuted,
       chargingColor = ChargingMintDark,
       destructiveColor = DestructiveRoseDark,
-      shadowAmbient = Color.Black.copy(alpha = 0.58f),
-      shadowSpot = AuroraCyanDark.copy(alpha = 0.24f),
-      dividerColor = Color.White.copy(alpha = 0.14f),
+      shadowAmbient = Color.Black.copy(alpha = 0.66f),
+      shadowSpot = Color.Black.copy(alpha = 0.48f),
+      dividerColor = Color.White.copy(alpha = 0.13f),
     )
   } else {
     val fillAlpha = (clampedOpacity + 0.22f + clampedBlur * 0.18f).coerceIn(0.34f, 0.84f)
@@ -161,6 +177,8 @@ private fun buildLiquidGlassTokens(
       isDark = false,
       glassOpacity = clampedOpacity,
       blurIntensity = clampedBlur,
+      backdropOpacity = clampedBackdrop,
+      specularHighlightOpacity = clampedSpecular,
       glassFillColor = LightGlassBase.copy(alpha = fillAlpha),
       glassElevatedFillColor = LightGlassElevated.copy(alpha = elevatedAlpha),
       overlayScrimColor = LightGlassOverlay.copy(alpha = scrimAlpha),
@@ -211,6 +229,8 @@ fun MonoLauncherTheme(
   themeMode: ThemeMode,
   glassOpacity: Float,
   blurIntensity: Float,
+  backdropOpacity: Float = 0.80f,
+  specularHighlightOpacity: Float = 0.75f,
   iconStyleMode: IconStyleMode = IconStyleMode.LIQUID_GLASS_COLOR,
   iconStyleLock: Boolean = true,
   content: @Composable () -> Unit,
@@ -219,11 +239,13 @@ fun MonoLauncherTheme(
   val isDark = true
 
   val tokens =
-    remember(isDark, glassOpacity, blurIntensity) {
+    remember(isDark, glassOpacity, blurIntensity, backdropOpacity, specularHighlightOpacity) {
       buildLiquidGlassTokens(
         isDark = isDark,
         glassOpacity = glassOpacity,
         blurIntensity = blurIntensity,
+        backdropOpacity = backdropOpacity,
+        specularHighlightOpacity = specularHighlightOpacity,
       )
     }
 

@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetProviderInfo
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
@@ -29,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Grain
@@ -42,7 +45,9 @@ import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -86,8 +91,11 @@ import com.example.model.AppEntry
 import com.example.model.HourlyForecastPoint
 import com.example.model.LauncherUiState
 import com.example.model.SystemStatus
+import com.example.model.TodayStackCardKind
 import com.example.model.WeatherConditionKind
 import com.example.model.WeatherState
+import com.example.model.WidgetPlacementTarget
+import com.example.model.WidgetSizePreset
 import com.example.ui.theme.MonoGlass
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -111,12 +119,32 @@ import kotlinx.coroutines.delay
 @Composable
 fun TodayWidgetsPage(
   uiState: LauncherUiState,
+  appWidgetHost: AppWidgetHost,
+  getAppWidgetInfo: (Int) -> AppWidgetProviderInfo?,
   onLaunchApp: (AppEntry, Rect) -> Unit,
   onRefreshWeather: () -> Unit,
   onOpenWeatherCityPicker: () -> Unit,
   onPickCollagePhotos: () -> Unit,
   onRemoveCollagePhoto: (String) -> Unit,
   onEnterEditMode: () -> Unit,
+  onOpenWidgetPicker: () -> Unit,
+  onToggleTodayStackCard: (TodayStackCardKind, Boolean) -> Unit,
+  onMoveTodayStackCard: (Int, Int) -> Unit,
+  onRemoveBuiltInWidget: (String) -> Unit,
+  onResizeBuiltInWidget: (String, WidgetSizePreset) -> Unit,
+  onMoveBuiltInWidget: (String, WidgetPlacementTarget) -> Unit,
+  onUpdateBuiltInNote: (String, String) -> Unit,
+  onRemoveAppWidget: (Int) -> Unit,
+  onResizeAppWidget: (Int, WidgetSizePreset) -> Unit,
+  onMoveAppWidget: (Int, WidgetPlacementTarget) -> Unit,
+  onOpenCalendar: () -> Unit,
+  onRequestCalendarPermission: () -> Unit,
+  onRequestBluetoothPermission: () -> Unit,
+  onRequestNotificationAccess: () -> Unit,
+  onOpenRecorder: () -> Unit,
+  onToggleMediaPlayback: () -> Unit,
+  onSkipNext: () -> Unit,
+  onSkipPrevious: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val glass = MonoGlass
@@ -126,20 +154,6 @@ fun TodayWidgetsPage(
     modifier =
       modifier
         .fillMaxSize()
-        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-        .drawWithContent {
-          drawContent()
-          // Soft bottom fade mask so scrolling widgets dissolve cleanly above the pill, hint, Search, and Dock.
-          drawRect(
-            brush =
-              Brush.verticalGradient(
-                0.0f to Color.Black,
-                0.84f to Color.Black,
-                1.0f to Color.Transparent,
-              ),
-            blendMode = BlendMode.DstIn,
-          )
-        }
         .verticalScroll(rememberScrollState())
         .combinedClickable(
           interactionSource = remember { MutableInteractionSource() },
@@ -154,18 +168,56 @@ fun TodayWidgetsPage(
         .testTag("today_widgets_page"),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Text(
-      text = stringResource(R.string.today_page_title),
-      style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-      color = glass.textPrimary,
-      modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-    )
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Text(
+        text = stringResource(R.string.today_page_title),
+        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+        color = glass.textPrimary,
+      )
+      Surface(
+        onClick = onOpenWidgetPicker,
+        shape = CircleShape,
+        color = glass.glassElevatedFillColor,
+        modifier =
+          Modifier.minimumInteractiveComponentSize()
+            .border(0.8.dp, glass.auroraBorderBrush, CircleShape)
+            .testTag("today_add_widget_button"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = null,
+            tint = glass.accentCyan,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = stringResource(R.string.today_stack_add_widget),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = glass.textPrimary,
+          )
+        }
+      }
+    }
 
-    // 1. High-Contrast OS Weather Card
-    HourlyWeatherGlassWidget(
-      weather = uiState.weather,
-      onRefresh = onRefreshWeather,
-      onOpenCityPicker = onOpenWeatherCityPicker,
+    // 1. Customizable Swipeable Today Widget Stack (Weather, Battery Devices, Calendar Events)
+    TodayWidgetStackSection(
+      uiState = uiState,
+      onRefreshWeather = onRefreshWeather,
+      onOpenWeatherCityPicker = onOpenWeatherCityPicker,
+      onOpenCalendar = onOpenCalendar,
+      onRequestCalendarPermission = onRequestCalendarPermission,
+      onRequestBluetoothPermission = onRequestBluetoothPermission,
+      onToggleStackCard = onToggleTodayStackCard,
+      onMoveStackCard = onMoveTodayStackCard,
+      onOpenWidgetPicker = onOpenWidgetPicker,
     )
 
     // 2. Suggested Apps 2x4 Locked Squircle Card
@@ -202,7 +254,31 @@ fun TodayWidgetsPage(
       )
     }
 
-    Spacer(modifier = Modifier.height(76.dp))
+    // 5. User-added Built-in Dark 3D Liquid Glass Widgets & Third-Party AppWidgets placed on Today
+    PlacedWidgetsSection(
+      uiState = uiState,
+      placementFilter = WidgetPlacementTarget.TODAY,
+      appWidgetHost = appWidgetHost,
+      getAppWidgetInfo = getAppWidgetInfo,
+      onRemoveBuiltInWidget = onRemoveBuiltInWidget,
+      onResizeBuiltInWidget = onResizeBuiltInWidget,
+      onMoveBuiltInWidget = onMoveBuiltInWidget,
+      onUpdateBuiltInNote = onUpdateBuiltInNote,
+      onRemoveAppWidget = onRemoveAppWidget,
+      onResizeAppWidget = onResizeAppWidget,
+      onMoveAppWidget = onMoveAppWidget,
+      onOpenCalendar = onOpenCalendar,
+      onRequestCalendarPermission = onRequestCalendarPermission,
+      onRequestBluetoothPermission = onRequestBluetoothPermission,
+      onRequestNotificationAccess = onRequestNotificationAccess,
+      onOpenRecorder = onOpenRecorder,
+      onToggleMediaPlayback = onToggleMediaPlayback,
+      onSkipNext = onSkipNext,
+      onSkipPrevious = onSkipPrevious,
+      onPickCollagePhotos = onPickCollagePhotos,
+    )
+
+    Spacer(modifier = Modifier.height(108.dp))
   }
 }
 
@@ -226,8 +302,8 @@ private fun HourlyWeatherGlassWidget(
     if (isDark) {
       Brush.verticalGradient(
         listOf(
-          Color(0xFF0E2240).copy(alpha = 0.24f),
-          Color(0xFF091322).copy(alpha = 0.10f),
+          Color(0xFF0C1A30).copy(alpha = 0.42f),
+          Color(0xFF080D16).copy(alpha = 0.24f),
         ),
       )
     } else {
@@ -246,7 +322,6 @@ private fun HourlyWeatherGlassWidget(
     shadowElevation = 16.dp,
     modifier =
       Modifier.fillMaxWidth()
-        .graphicsLayer {}
         .testTag("today_hourly_weather_widget"),
   ) {
     Column(
@@ -464,7 +539,6 @@ private fun SuggestedAppsGlassCard(
     shadowElevation = 16.dp,
     modifier =
       Modifier.fillMaxWidth()
-        .graphicsLayer {}
         .testTag("today_suggested_apps_widget"),
   ) {
     Column(
@@ -513,7 +587,7 @@ private fun MinimalCalendarGlassWidget(modifier: Modifier = Modifier) {
   val isDark = glass.isDark
   val cardShape = RoundedCornerShape(26.dp)
   val primaryInk = glass.textPrimary
-  val weekdayInk = glass.textSecondary.copy(alpha = 0.72f)
+  val weekdayInk = glass.textSecondary.copy(alpha = 0.86f)
 
   val calendarData =
     remember {
@@ -542,7 +616,6 @@ private fun MinimalCalendarGlassWidget(modifier: Modifier = Modifier) {
     modifier =
       modifier
         .aspectRatio(1f)
-        .graphicsLayer {}
         .testTag("today_calendar_widget"),
   ) {
     Column(
@@ -646,7 +719,7 @@ private fun BatteryRingGlassWidget(
     shape = RoundedCornerShape(26.dp),
     shadowElevation = 14.dp,
     strongAuroraBorder = true,
-    modifier = modifier.aspectRatio(1f).graphicsLayer {}.testTag("today_battery_ring_widget"),
+    modifier = modifier.aspectRatio(1f).testTag("today_battery_ring_widget"),
   ) {
     Column(
       modifier = Modifier.fillMaxSize().padding(14.dp),
@@ -759,7 +832,6 @@ private fun AnalogClockGlassWidget(modifier: Modifier = Modifier) {
     modifier =
       modifier
         .aspectRatio(1f)
-        .graphicsLayer {}
         .testTag("today_analog_clock_widget"),
   ) {
     Box(
@@ -776,7 +848,9 @@ private fun AnalogClockGlassWidget(modifier: Modifier = Modifier) {
             Brush.radialGradient(
               colors =
                 if (isDark) {
-                  listOf(Color(0xFF1A253A).copy(alpha = 0.34f), Color(0xFF060B14).copy(alpha = 0.56f))
+                  val dialTop = (glass.backdropOpacity * 0.96f).coerceIn(0.46f, 0.94f)
+                  val dialBot = (glass.backdropOpacity + 0.08f).coerceIn(0.52f, 0.98f)
+                  listOf(Color(0xFF151E2E).copy(alpha = dialTop), Color(0xFF070B13).copy(alpha = dialBot))
                 } else {
                   listOf(Color.White.copy(alpha = 0.72f), Color(0xFFE2E8F0).copy(alpha = 0.56f))
                 },
@@ -895,7 +969,6 @@ private fun PhotoCollageMemoryWidget(
     modifier =
       modifier
         .aspectRatio(1f)
-        .graphicsLayer {}
         .testTag("today_photo_collage_widget"),
   ) {
     Box(modifier = Modifier.fillMaxSize().padding(4.dp)) {
@@ -951,7 +1024,7 @@ private fun PhotoCollageMemoryWidget(
           modifier =
             Modifier.clip(RoundedCornerShape(16.dp))
               .background(
-                if (isDark) Color(0xFF0A1220).copy(alpha = 0.68f)
+                if (isDark) Color(0xFF090E18).copy(alpha = 0.86f)
                 else Color.White.copy(alpha = 0.88f),
               )
               .border(0.75.dp, glass.subtleFrostBorderBrush, RoundedCornerShape(16.dp))
