@@ -352,9 +352,9 @@
 
     <string name="settings_section_about">About &amp; More Apps</string>
     <string name="settings_about_app_title">Mono Launcher</string>
-    <string name="settings_about_version_pill">Version 1.0.0.0</string>
+    <string name="settings_about_version_pill">Version 1.0.0.1</string>
     <string name="settings_about_package_id">com.monobhai.launcher</string>
-    <string name="settings_about_build_line">Version 1.0.0.0 • com.monobhai.launcher • Debug</string>
+    <string name="settings_about_build_line">Version 1.0.0.1 • com.monobhai.launcher • Debug</string>
     <string name="settings_about_developer_label">Developer</string>
     <string name="settings_about_developer_value">Mono Sayyed (Mono Bhai)</string>
     <string name="settings_about_studio_label">Studio Location</string>
@@ -363,7 +363,7 @@
     <string name="settings_about_specialty_value">Mobile OS &amp; Smart Android Utility Applications</string>
     <string name="settings_check_updates_button">Check for Updates</string>
     <string name="settings_updates_dialog_title">You\'re Up to Date</string>
-    <string name="settings_updates_dialog_body">Mono Launcher Version 1.0.0.0 (Debug) is the latest build installed on your device.</string>
+    <string name="settings_updates_dialog_body">Mono Launcher Version 1.0.0.1 (Debug) is the latest build installed on your device.</string>
     <string name="settings_updates_dialog_ok">Got it</string>
     <string name="settings_more_apps_label">More Apps by Mono Bhai</string>
     <string name="settings_mono_ai_chat_title">Mono AI Chat</string>
