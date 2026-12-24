@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -138,6 +139,7 @@ class MainActivity : ComponentActivity() {
       var isSpotlightSettledOpen by remember { mutableStateOf(false) }
       var isSpotlightOpening by remember { mutableStateOf(false) }
       var currentHomePage by remember { mutableIntStateOf(1) }
+      var expandedFolderSourceRect by remember { mutableStateOf(Rect.Zero) }
       val effectiveSpotlightProgress =
         if (isDraggingSpotlight) dragSpotlightProgress else spotlightProgress.value
 
@@ -573,17 +575,21 @@ class MainActivity : ComponentActivity() {
             animationSpec = MonoMotion.EditModeSpring,
             label = "edit_mode_home_zoom",
           )
-        val launchP = launchProgress.value.coerceIn(0f, 1f)
-        val depthProgress =
+        val nonLaunchDepthProgress =
           maxOf(
-            launchP,
             effectiveSpotlightProgress.coerceIn(0f, 1f) * 0.58f,
             activeOverlayFactor,
           )
-        val baseHomeScale = lerp(1.0f, MonoMotion.BACKDROP_ZOOM_OUT_SCALE, depthProgress)
-        val homeScale = baseHomeScale * lerp(1.0f, 0.68f, editModeProgress)
-        val backdropScale = lerp(1.0f, 0.94f, launchP)
-        val launchBlurDp = MonoMotion.quantizedBlurDp(launchP, maxBlurDp = 14f)
+        val launchBlurDp by
+          remember {
+            derivedStateOf {
+              MonoMotion.quantizedBlurDp(launchProgress.value.coerceIn(0f, 1f), maxBlurDp = 14f)
+            }
+          }
+        val hideIslandForLaunch by
+          remember {
+            derivedStateOf { launchProgress.value > 0.08f }
+          }
         val isDrawerOpen = uiState.activeOverlay == ActiveOverlay.DRAWER
         val isSettingsOpen = uiState.activeOverlay == ActiveOverlay.SETTINGS
         val isFolderOrCategoryOpen =
@@ -603,11 +609,11 @@ class MainActivity : ComponentActivity() {
               )
             else -> 0.dp
           }
-        val frostDimAlpha =
+        val baseFrostDimAlpha =
           when {
             isDrawerOpen -> (uiState.settings.backdropOpacity * 0.90f).coerceIn(0.36f, 0.92f)
             isFolderOrCategoryOpen -> (uiState.settings.backdropOpacity * 0.72f).coerceIn(0.32f, 0.74f)
-            else -> (depthProgress * 0.30f).coerceIn(0f, 0.38f)
+            else -> (nonLaunchDepthProgress * 0.30f).coerceIn(0f, 0.38f)
           }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -639,8 +645,9 @@ class MainActivity : ComponentActivity() {
               glowIntensity = uiState.settings.auroraGlowIntensity,
               modifier =
                 Modifier.graphicsLayer {
-                  scaleX = backdropScale
-                  scaleY = backdropScale
+                  val bScale = lerp(1.0f, 0.94f, launchProgress.value.coerceIn(0f, 1f))
+                  scaleX = bScale
+                  scaleY = bScale
                   renderEffect = cachedBackdropBlurEffect
                 },
             )
@@ -650,7 +657,7 @@ class MainActivity : ComponentActivity() {
           val homeCanvasAlphaTarget =
             when {
               isDrawerOpen || isSettingsOpen -> 0.06f
-              else -> lerp(1.0f, 0.72f, depthProgress) * lerp(1.0f, 0.0f, editModeProgress)
+              else -> lerp(1.0f, 0.78f, nonLaunchDepthProgress) * lerp(1.0f, 0.0f, editModeProgress)
             }
           val homeCanvasAlpha by
             animateFloatAsState(
@@ -662,9 +669,14 @@ class MainActivity : ComponentActivity() {
             modifier =
               Modifier.fillMaxSize()
                 .graphicsLayer {
-                  scaleX = homeScale
-                  scaleY = homeScale
-                  alpha = homeCanvasAlpha
+                  val lp = launchProgress.value.coerceIn(0f, 1f)
+                  val liveDepth = maxOf(lp, nonLaunchDepthProgress)
+                  val hScale =
+                    lerp(1.0f, MonoMotion.BACKDROP_ZOOM_OUT_SCALE, liveDepth) *
+                      lerp(1.0f, 0.68f, editModeProgress)
+                  scaleX = hScale
+                  scaleY = hScale
+                  alpha = homeCanvasAlpha * lerp(1.0f, 0.72f, lp)
                   renderEffect = cachedBackdropBlurEffect
                 },
           ) {
@@ -677,7 +689,14 @@ class MainActivity : ComponentActivity() {
               onMoveWorkspaceItemBetweenPages = viewModel::moveWorkspaceItemBetweenPages,
               onMergeAppsIntoFolder = viewModel::mergeAppsIntoFolder,
               onDropAppIntoFolder = viewModel::dropAppIntoFolder,
-              onOpenFolder = viewModel::openExpandedFolder,
+              onOpenFolder = { folderId ->
+                expandedFolderSourceRect = Rect.Zero
+                viewModel.openExpandedFolder(folderId)
+              },
+              onOpenFolderWithBounds = { folderId, bounds ->
+                expandedFolderSourceRect = bounds
+                viewModel.openExpandedFolder(folderId)
+              },
               onExpandAppLibraryCategory = viewModel::openAppLibraryCategory,
               onPickCollagePhotos = {
                 photoPickerLauncher.launch(
@@ -768,15 +787,19 @@ class MainActivity : ComponentActivity() {
             onOpenSettings = viewModel::openSettings,
           )
 
-          // Lightweight GPU fade scrim representing wallpaper blur depth without per-frame recalculation.
-          if (frostDimAlpha > 0.005f) {
-            Box(
-              modifier =
-                Modifier.fillMaxSize()
-                  .graphicsLayer { alpha = frostDimAlpha }
-                  .background(if (glass.isDark) Color(0xFF050811) else Color(0xFFE7EFFC)),
-            )
-          }
+          // Lightweight GPU fade scrim representing wallpaper blur depth without per-frame recomposition.
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .graphicsLayer {
+                  val lp = launchProgress.value.coerceIn(0f, 1f)
+                  val liveAlpha =
+                    if (isDrawerOpen || isFolderOrCategoryOpen) baseFrostDimAlpha
+                    else maxOf(baseFrostDimAlpha, lp * 0.32f).coerceIn(0f, 0.42f)
+                  alpha = liveAlpha
+                }
+                .background(if (glass.isDark) Color(0xFF050811) else Color(0xFFE7EFFC)),
+          )
 
           // Interactive floating Origin Island pill/hub at top center of Home screen.
           val showOriginIsland =
@@ -786,7 +809,7 @@ class MainActivity : ComponentActivity() {
               uiState.expandedLibraryCategoryName == null &&
               uiState.folderPickerApp == null &&
               effectiveSpotlightProgress <= 0.04f &&
-              launchP <= 0.08f
+              !hideIslandForLaunch
           OriginIslandHost(
             island = uiState.originIsland,
             systemStatus = uiState.systemStatus,
@@ -1030,6 +1053,7 @@ class MainActivity : ComponentActivity() {
             folder = expandedFolder,
             apps = expandedFolderApps,
             allApps = uiState.allApps,
+            sourceRect = expandedFolderSourceRect,
             onDismiss = viewModel::closeExpandedFolder,
             onLaunchApp = startElasticAppLaunch,
             onRenameFolder = viewModel::renameFolder,

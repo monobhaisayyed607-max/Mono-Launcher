@@ -38,18 +38,18 @@ import kotlin.math.roundToInt
  * (stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.84f).
  */
 object MonoMotion {
-  /** Primary app open/close morph spring: snappy, interruptible, zero harsh bounce. */
+  /** Primary app open/close morph spring: natural, fluid, jitter-free across 60/90/120Hz. */
   val AppSpring =
     spring<Float>(
-      dampingRatio = 0.86f,
-      stiffness = 1800f,
+      dampingRatio = 0.72f,
+      stiffness = 360f,
     )
 
   /** Reverse close morph spring returning smoothly into the source icon. */
   val AppCloseSpring =
     spring<Float>(
-      dampingRatio = 0.86f,
-      stiffness = 1800f,
+      dampingRatio = 0.72f,
+      stiffness = 360f,
     )
 
   /** Snappy spring for Control Sheet, Widget Picker, Drawer, and Quick Menus. */
@@ -258,9 +258,10 @@ fun sampleIconDominantColor(icon: ImageBitmap): Color {
 }
 
 /**
- * True iOS 27-style rounded-corner morph overlay that scales cleanly from the tapped icon's exact
- * position and corner radius to full screen with mathematically uniform circular corners and a
- * luminous icon-tinted frosted glass portal.
+ * Ultra-smooth, zero-relayout GPU launch morph overlay powered strictly by `graphicsLayer`
+ * transforms (`scaleX`, `scaleY`, `translationX`, `translationY`, `alpha`). Separates the
+ * expanding frosted-glass portal card from the uniform aspect-locked app icon layer so the
+ * icon never stretches or drops frames during 60Hz/90Hz/120Hz spring launches and returns.
  */
 @Composable
 fun AppLaunchMorphOverlay(
@@ -271,10 +272,6 @@ fun AppLaunchMorphOverlay(
   modifier: Modifier = Modifier,
 ) {
   val visual = launchVisual ?: return
-  val p = progress.value.coerceIn(0f, 1.03f)
-  if (p <= 0.004f) return
-
-  val clampedP = p.coerceIn(0f, 1f)
   val density = LocalDensity.current
   val glass = MonoGlass
 
@@ -285,43 +282,47 @@ fun AppLaunchMorphOverlay(
   val startH = if (validSource) src.height else startW
   val startCenterX = if (validSource) src.center.x else containerWidthPx * 0.5f
   val startCenterY = if (validSource) src.center.y else containerHeightPx * 0.80f
+  val startScaleX = (startW / containerWidthPx.coerceAtLeast(1f)).coerceIn(0.05f, 1f)
+  val startScaleY = (startH / containerHeightPx.coerceAtLeast(1f)).coerceIn(0.05f, 1f)
+  val startTx = startCenterX - containerWidthPx * 0.5f
+  val startTy = startCenterY - containerHeightPx * 0.5f
 
-  val currentWPx = lerp(startW, containerWidthPx, p).coerceAtLeast(1f)
-  val currentHPx = lerp(startH, containerHeightPx, p).coerceAtLeast(1f)
-  val currentLeftPx = lerp(startCenterX, containerWidthPx * 0.5f, p) - currentWPx * 0.5f
-  val currentTopPx = lerp(startCenterY, containerHeightPx * 0.5f, p) - currentHPx * 0.5f
+  val iconTargetPx = (minOf(containerWidthPx, containerHeightPx) * 0.30f).coerceAtLeast(startW)
+  val iconBaseDp = with(density) { iconTargetPx.toDp() }
+  val iconStartScale = (startW / iconTargetPx).coerceIn(0.18f, 1f)
 
-  val cornerDp =
-    if (clampedP < 0.72f) {
-      lerp(visual.sourceCornerRadiusDp, 42f, clampedP / 0.72f)
-    } else {
-      lerp(42f, 0f, (clampedP - 0.72f) / 0.28f)
-    }
-  val portalShape = RoundedCornerShape(cornerDp.dp)
+  val portalShape = RoundedCornerShape(36.dp)
+  val neutralSurface = if (glass.isDark) Color(0xFF141C2B) else Color(0xFFF6F9FF)
 
-  val iconAlpha = (1f - (clampedP * 1.15f)).coerceIn(0f, 1f)
-  val iconDisplaySizeDp =
-    with(density) { lerp(startW, minOf(containerWidthPx, containerHeightPx) * 0.42f, clampedP).toDp() }
-  val borderAlpha = (1f - clampedP * 1.05f).coerceIn(0f, 0.88f)
-  val tintAlpha = (0.36f + clampedP * 0.52f).coerceIn(0.32f, 0.90f)
-  val neutralSurface = if (glass.isDark) Color(0xFF1A2233) else Color(0xFFF6F9FF)
-
-  Box(modifier = modifier.fillMaxSize()) {
+  Box(
+    modifier = modifier.fillMaxSize(),
+    contentAlignment = Alignment.Center,
+  ) {
+    // 1. Expanding frosted Liquid Glass backdrop portal (100% GPU layer transform).
     Box(
       modifier =
-        Modifier.offset { IntOffset(currentLeftPx.roundToInt(), currentTopPx.roundToInt()) }
-          .size(
-            width = with(density) { currentWPx.toDp() },
-            height = with(density) { currentHPx.toDp() },
-          )
-          .clip(portalShape)
+        Modifier.fillMaxSize()
+          .graphicsLayer {
+            val rawP = progress.value
+            val clampedP = rawP.coerceIn(0f, 1f)
+            val safeP = rawP.coerceIn(0f, 1.06f)
+            alpha =
+              if (clampedP <= 0.004f) 0f
+              else (clampedP * 3.8f).coerceIn(0f, 1f)
+            scaleX = lerp(startScaleX, 1.0f, safeP).coerceAtLeast(0.01f)
+            scaleY = lerp(startScaleY, 1.0f, safeP).coerceAtLeast(0.01f)
+            translationX = lerp(startTx, 0f, safeP)
+            translationY = lerp(startTy, 0f, safeP)
+            clip = clampedP < 0.96f
+            shape = portalShape
+          }
           .background(
             Brush.verticalGradient(
               colors =
                 listOf(
-                  visual.accentColor.copy(alpha = tintAlpha * 0.88f),
-                  neutralSurface.copy(alpha = (0.58f + clampedP * 0.36f).coerceIn(0.55f, 0.96f)),
-                  visual.accentColor.copy(alpha = tintAlpha * 0.62f),
+                  visual.accentColor.copy(alpha = 0.80f),
+                  neutralSurface.copy(alpha = 0.94f),
+                  visual.accentColor.copy(alpha = 0.56f),
                 ),
             ),
           )
@@ -329,37 +330,48 @@ fun AppLaunchMorphOverlay(
             Brush.verticalGradient(
               colors =
                 listOf(
-                  Color.White.copy(alpha = if (glass.isDark) 0.16f else 0.58f),
+                  Color.White.copy(alpha = if (glass.isDark) 0.14f else 0.52f),
                   Color.Transparent,
                   glass.accentViolet.copy(alpha = 0.12f),
                 ),
             ),
           )
           .border(
-            width = if (borderAlpha > 0.02f) 1.25.dp else 0.dp,
+            width = 1.25.dp,
             brush =
               Brush.linearGradient(
                 listOf(
-                  Color.White.copy(alpha = 0.72f * borderAlpha),
-                  glass.accentCyan.copy(alpha = 0.55f * borderAlpha),
-                  glass.accentViolet.copy(alpha = 0.50f * borderAlpha),
+                  Color.White.copy(alpha = 0.65f),
+                  glass.accentCyan.copy(alpha = 0.45f),
+                  glass.accentViolet.copy(alpha = 0.42f),
                 ),
               ),
             shape = portalShape,
           ),
-      contentAlignment = Alignment.Center,
-    ) {
-      if (iconAlpha > 0.01f) {
-        Image(
-          bitmap = visual.app.icon,
-          contentDescription = null,
-          contentScale = ContentScale.Crop,
-          modifier =
-            Modifier.size(iconDisplaySizeDp)
-              .clip(RoundedCornerShape(lerp(visual.sourceCornerRadiusDp, 32f, clampedP).dp))
-              .graphicsLayer { alpha = iconAlpha },
-        )
-      }
-    }
+    )
+
+    // 2. Crisp uniform aspect-locked app icon layer zooming directly from the source icon bounds.
+    Image(
+      bitmap = visual.app.icon,
+      contentDescription = null,
+      contentScale = ContentScale.Crop,
+      modifier =
+        Modifier.size(iconBaseDp)
+          .graphicsLayer {
+            val rawP = progress.value
+            val clampedP = rawP.coerceIn(0f, 1f)
+            val safeP = rawP.coerceIn(0f, 1.06f)
+            val uniformScale = lerp(iconStartScale, 1.08f, safeP).coerceAtLeast(0.01f)
+            scaleX = uniformScale
+            scaleY = uniformScale
+            translationX = lerp(startTx, 0f, safeP)
+            translationY = lerp(startTy, 0f, safeP)
+            alpha =
+              if (clampedP <= 0.004f) 0f
+              else (1f - clampedP * 1.18f).coerceIn(0f, 1f)
+            clip = true
+            shape = RoundedCornerShape(visual.sourceCornerRadiusDp.dp)
+          },
+    )
   }
 }

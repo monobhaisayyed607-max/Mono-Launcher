@@ -429,6 +429,75 @@ class PreferencesRepository(private val context: Context) {
     }
   }
 
+  /**
+   * One-time minimal Vivo-style Home Screen layout migration (v2) seeding the 2×2 Dark 3D Liquid
+   * Glass "Google" folder (Google, Gmail, Maps, YouTube, Meet, Photos, Calendar, Gemini, Contacts),
+   * ONLY the 4 essential Page 1 apps (Clock, Settings, Albums/Photos, Play Store), and the 5-app
+   * Dock (Phone, Contacts, Messages, Chrome/Browser, Camera). Removes previously seeded loose and
+   * test icons (Gmail, Maps, YouTube, Calendar, Drive, Files, YT Music, MTaaS Tools, Safety).
+   */
+  suspend fun ensureDefaultGoogleLayoutPopulated(
+    defaultDockPackages: List<String>,
+    defaultHomePackages: List<String>,
+    googleFolderPackages: List<String>,
+    validPackages: Set<String>,
+  ) {
+    context.launcherDataStore.edit { prefs ->
+      if (prefs[KEY_HOME_LAYOUT_VIVO_MINIMAL_V2] == true) return@edit
+
+      val cleanDock = defaultDockPackages.filter { it in validPackages }.distinct().take(MonoCompanionApps.MAX_DOCK_ITEMS)
+      if (cleanDock.isNotEmpty()) {
+        prefs[KEY_DOCK_PACKAGES] = encodePackageList(cleanDock)
+        prefs[KEY_DOCK_INITIALIZED] = true
+      }
+
+      val cleanGooglePkgs = googleFolderPackages.filter { it in validPackages }.distinct().take(9)
+      val folders = decodeFolders(prefs[KEY_FOLDERS]).toMutableList()
+      val existingIdx = folders.indexOfFirst { it.id == com.example.ui.components.DEFAULT_GOOGLE_FOLDER_ID }
+      val googleFolder =
+        HomeFolder(
+          id = com.example.ui.components.DEFAULT_GOOGLE_FOLDER_ID,
+          title = com.example.ui.components.DEFAULT_GOOGLE_FOLDER_TITLE,
+          packages = cleanGooglePkgs,
+        )
+      if (existingIdx >= 0) {
+        folders[existingIdx] = googleFolder
+      } else {
+        folders.add(0, googleFolder)
+      }
+
+      val cleanHomePkgs =
+        defaultHomePackages
+          .filter { it in validPackages }
+          .distinct()
+          .take(AppRepository.DEFAULT_ESSENTIAL_HOME_COUNT)
+      val firstPageTokens =
+        buildList {
+          add(EditableHomePage.folderToken(com.example.ui.components.DEFAULT_GOOGLE_FOLDER_ID))
+          cleanHomePkgs.forEach { pkg -> add(EditableHomePage.appToken(pkg)) }
+        }
+      val minimalFirstPage =
+        EditableHomePage(
+          id = "page_1",
+          packages = cleanHomePkgs,
+          items = firstPageTokens,
+        )
+      val existingPages = readMutableEditablePages(prefs, folders)
+      val updatedPages =
+        if (existingPages.size <= 1) {
+          listOf(minimalFirstPage)
+        } else {
+          existingPages.toMutableList().apply {
+            this[0] = minimalFirstPage.copy(id = this[0].id)
+          }
+        }
+      writeWorkspaceState(prefs, updatedPages, folders)
+      prefs[KEY_HOME_PAGES_INITIALIZED] = true
+      prefs[KEY_HOME_LAYOUT_GOOGLE_V1] = true
+      prefs[KEY_HOME_LAYOUT_VIVO_MINIMAL_V2] = true
+    }
+  }
+
   suspend fun addToDock(packageName: String): Boolean {
     var added = false
     context.launcherDataStore.edit { prefs ->
@@ -974,7 +1043,11 @@ class PreferencesRepository(private val context: Context) {
           workspaceChanged = true
         }
       }
-      val deadFolders = folders.filter { it.packages.isEmpty() }.map { it.id }.toHashSet()
+      val deadFolders =
+        folders
+          .filter { it.packages.isEmpty() && it.id != com.example.ui.components.DEFAULT_GOOGLE_FOLDER_ID }
+          .map { it.id }
+          .toHashSet()
       if (deadFolders.isNotEmpty()) {
         folders.removeAll { it.id in deadFolders }
         workspaceChanged = true
@@ -1392,6 +1465,8 @@ class PreferencesRepository(private val context: Context) {
     private val KEY_DOCK_PACKAGES = stringPreferencesKey("dock_packages")
     private val KEY_DOCK_INITIALIZED = booleanPreferencesKey("dock_initialized")
     private val KEY_HOME_PAGES_INITIALIZED = booleanPreferencesKey("home_pages_initialized_v1")
+    private val KEY_HOME_LAYOUT_GOOGLE_V1 = booleanPreferencesKey("home_layout_google_v1")
+    private val KEY_HOME_LAYOUT_VIVO_MINIMAL_V2 = booleanPreferencesKey("home_layout_vivo_minimal_v2")
     private val KEY_PINNED_PACKAGES = stringPreferencesKey("pinned_packages")
     private val KEY_EDITABLE_PAGES = stringPreferencesKey("editable_pages")
     private val KEY_EDITABLE_PAGE_ITEMS = stringPreferencesKey("editable_page_items_json")

@@ -1,7 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,13 +48,19 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -74,6 +82,33 @@ import com.example.model.QuickActionSystemState
 fun SetupWelcomeStep(
   onGetStarted: () -> Unit,
 ) {
+  val entranceSpring = remember { spring<Float>(dampingRatio = 0.72f, stiffness = 360f) }
+  val iconReveal = remember { Animatable(0f) }
+  val pillReveal = remember { Animatable(0f) }
+  val titleReveal = remember { Animatable(0f) }
+  val subtitleReveal = remember { Animatable(0f) }
+  val buttonReveal = remember { Animatable(0f) }
+
+  LaunchedEffect(Unit) {
+    launch { iconReveal.animateTo(1f, entranceSpring) }
+    launch {
+      delay(65L)
+      pillReveal.animateTo(1f, entranceSpring)
+    }
+    launch {
+      delay(125L)
+      titleReveal.animateTo(1f, entranceSpring)
+    }
+    launch {
+      delay(185L)
+      subtitleReveal.animateTo(1f, entranceSpring)
+    }
+    launch {
+      delay(240L)
+      buttonReveal.animateTo(1f, entranceSpring)
+    }
+  }
+
   Column(
     modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -85,27 +120,51 @@ fun SetupWelcomeStep(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      MonoOs7RotatingGlassIcon(size = 188.dp)
-
-      Box(
+      MonoOs7RotatingGlassIcon(
+        size = 192.dp,
         modifier =
-          Modifier.clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.14f))
-            .border(0.9.dp, Color.White.copy(alpha = 0.36f), CircleShape)
-            .padding(horizontal = 14.dp, vertical = 5.dp),
-      ) {
-        Text(
-          text = stringResource(R.string.monoos7_badge),
-          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp),
-          color = MonoOs7Palette.ElectricCyan,
-        )
-      }
+          Modifier.graphicsLayer {
+            val p = iconReveal.value
+            alpha = p.coerceIn(0f, 1f)
+            val s = 0.90f + 0.10f * p
+            scaleX = s
+            scaleY = s
+            translationY = (1f - p) * 18f * density
+          },
+      )
+
+      MonoOs7GlassPillChip(
+        label = stringResource(R.string.monoos7_badge),
+        accentTint = MonoOs7Palette.ElectricCyan,
+        horizontalPadding = 16.dp,
+        verticalPadding = 6.dp,
+        minTouchTarget = false,
+        textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp),
+        modifier =
+          Modifier.graphicsLayer {
+            val p = pillReveal.value
+            alpha = p.coerceIn(0f, 1f)
+            val s = 0.90f + 0.10f * p
+            scaleX = s
+            scaleY = s
+            translationY = (1f - p) * 12f * density
+          },
+      )
 
       Text(
         text = stringResource(R.string.monoos7_hello_title),
         style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Bold, fontSize = 54.sp),
         color = MonoOs7Palette.InkPrimary,
         textAlign = TextAlign.Center,
+        modifier =
+          Modifier.graphicsLayer {
+            val p = titleReveal.value
+            alpha = p.coerceIn(0f, 1f)
+            val s = 0.92f + 0.08f * p
+            scaleX = s
+            scaleY = s
+            translationY = (1f - p) * 14f * density
+          },
       )
 
       Text(
@@ -113,14 +172,34 @@ fun SetupWelcomeStep(
         style = MaterialTheme.typography.bodyLarge,
         color = MonoOs7Palette.InkSecondary.copy(alpha = 0.88f),
         textAlign = TextAlign.Center,
-        modifier = Modifier.padding(horizontal = 12.dp),
+        modifier =
+          Modifier
+            .padding(horizontal = 12.dp)
+            .graphicsLayer {
+              val p = subtitleReveal.value
+              alpha = p.coerceIn(0f, 1f)
+              val s = 0.95f + 0.05f * p
+              scaleX = s
+              scaleY = s
+              translationY = (1f - p) * 10f * density
+            },
       )
     }
 
     MonoOs7PrimaryPillButton(
       label = stringResource(R.string.monoos7_get_started),
       onClick = onGetStarted,
-      modifier = Modifier.testTag("monoos7_get_started_button"),
+      modifier =
+        Modifier
+          .graphicsLayer {
+            val p = buttonReveal.value
+            alpha = p.coerceIn(0f, 1f)
+            val s = 0.92f + 0.08f * p
+            scaleX = s
+            scaleY = s
+            translationY = (1f - p) * 16f * density
+          }
+          .testTag("monoos7_get_started_button"),
     )
   }
 }
@@ -141,7 +220,10 @@ fun SetupLanguageStep(
       subtitle = stringResource(R.string.monoos7_language_subtitle),
     )
 
-    MonoOs7GlassCard(modifier = Modifier.weight(1f).fillMaxWidth()) {
+    MonoOs7GlassCard(
+      enableLiquidTouch = false,
+      modifier = Modifier.weight(1f).fillMaxWidth(),
+    ) {
       LazyColumn(
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -149,36 +231,59 @@ fun SetupLanguageStep(
       ) {
         items(items = MonoOs7SetupCatalog.LANGUAGES, key = { it.code }) { lang ->
           val selected = selectedLanguage.equals(lang.englishName, ignoreCase = true)
+          val rowTouch = rememberLiquidTouchGlassState(maxTiltDegrees = 3.2f)
           val rowScale by
             animateFloatAsState(
               targetValue = if (selected) 1.0f else 0.985f,
               animationSpec = MonoOs7FloatSpring,
               label = "lang_scale_${lang.code}",
             )
+          val rowShape = remember { RoundedCornerShape(18.dp) }
           Row(
             modifier =
               Modifier.fillMaxWidth()
                 .minimumInteractiveComponentSize()
-                .graphicsLayer { scaleX = rowScale; scaleY = rowScale }
-                .clip(RoundedCornerShape(18.dp))
+                .liquidTouchPointerObserver(rowTouch)
+                .liquidTouchTiltTransform(
+                  state = rowTouch,
+                  scale = { rowScale * rowTouch.pressScale.value },
+                )
+                .liquidTouchOuterGlow(rowTouch, MonoOs7GlassTokens, cornerRadiusRatio = 0.28f)
+                .clip(rowShape)
                 .background(
                   if (selected) {
                     Brush.linearGradient(
                       listOf(
-                        MonoOs7Palette.ElectricCyan.copy(alpha = 0.28f),
-                        MonoOs7Palette.LuminousViolet.copy(alpha = 0.24f),
+                        MonoOs7Palette.ElectricCyan.copy(alpha = 0.30f),
+                        MonoOs7Palette.LuminousViolet.copy(alpha = 0.26f),
                       ),
                     )
                   } else {
-                    SolidColor(Color.White.copy(alpha = 0.06f))
+                    Brush.verticalGradient(
+                      listOf(
+                        Color.White.copy(alpha = 0.11f),
+                        Color.White.copy(alpha = 0.05f),
+                      ),
+                    )
                   },
                 )
+                .drawWithContent {
+                  drawContent()
+                  drawMonoOs7SpecularEdges(
+                    topAlpha = if (selected) 0.86f else 0.42f,
+                    sideAlpha = if (selected) 0.34f else 0.16f,
+                  )
+                }
+                .liquidTouchGlassOverlay(rowTouch, MonoOs7GlassTokens, rowShape)
                 .border(
-                  width = if (selected) 1.1.dp else 0.7.dp,
-                  color = if (selected) MonoOs7Palette.ElectricCyan.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.14f),
-                  shape = RoundedCornerShape(18.dp),
+                  width = if (selected) 1.15.dp else 0.8.dp,
+                  color = if (selected) MonoOs7Palette.ElectricCyan.copy(alpha = 0.84f) else Color.White.copy(alpha = 0.18f),
+                  shape = rowShape,
                 )
-                .clickable {
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                ) {
                   haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                   onSelectLanguage(lang.englishName)
                 }
@@ -276,7 +381,10 @@ fun SetupRegionStep(
       }
     }
 
-    MonoOs7GlassCard(modifier = Modifier.weight(1f).fillMaxWidth()) {
+    MonoOs7GlassCard(
+      enableLiquidTouch = false,
+      modifier = Modifier.weight(1f).fillMaxWidth(),
+    ) {
       if (filtered.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
           Text(
@@ -293,29 +401,59 @@ fun SetupRegionStep(
         ) {
           items(items = filtered, key = { it.code }) { region ->
             val selected = selectedRegion.equals(region.name, ignoreCase = true)
+            val rowTouch = rememberLiquidTouchGlassState(maxTiltDegrees = 3.2f)
+            val rowShape = remember { RoundedCornerShape(18.dp) }
+            val rowScale by
+              animateFloatAsState(
+                targetValue = if (selected) 1.0f else 0.985f,
+                animationSpec = MonoOs7FloatSpring,
+                label = "region_scale_${region.code}",
+              )
             Row(
               modifier =
                 Modifier.fillMaxWidth()
                   .minimumInteractiveComponentSize()
-                  .clip(RoundedCornerShape(18.dp))
+                  .liquidTouchPointerObserver(rowTouch)
+                  .liquidTouchTiltTransform(
+                    state = rowTouch,
+                    scale = { rowScale * rowTouch.pressScale.value },
+                  )
+                  .liquidTouchOuterGlow(rowTouch, MonoOs7GlassTokens, cornerRadiusRatio = 0.28f)
+                  .clip(rowShape)
                   .background(
                     if (selected) {
                       Brush.linearGradient(
                         listOf(
-                          MonoOs7Palette.ElectricCyan.copy(alpha = 0.28f),
-                          MonoOs7Palette.LuminousViolet.copy(alpha = 0.24f),
+                          MonoOs7Palette.ElectricCyan.copy(alpha = 0.30f),
+                          MonoOs7Palette.LuminousViolet.copy(alpha = 0.26f),
                         ),
                       )
                     } else {
-                      SolidColor(Color.White.copy(alpha = 0.06f))
+                      Brush.verticalGradient(
+                        listOf(
+                          Color.White.copy(alpha = 0.11f),
+                          Color.White.copy(alpha = 0.05f),
+                        ),
+                      )
                     },
                   )
+                  .drawWithContent {
+                    drawContent()
+                    drawMonoOs7SpecularEdges(
+                      topAlpha = if (selected) 0.86f else 0.42f,
+                      sideAlpha = if (selected) 0.34f else 0.16f,
+                    )
+                  }
+                  .liquidTouchGlassOverlay(rowTouch, MonoOs7GlassTokens, rowShape)
                   .border(
-                    width = if (selected) 1.1.dp else 0.7.dp,
-                    color = if (selected) MonoOs7Palette.ElectricCyan.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(18.dp),
+                    width = if (selected) 1.15.dp else 0.8.dp,
+                    color = if (selected) MonoOs7Palette.ElectricCyan.copy(alpha = 0.84f) else Color.White.copy(alpha = 0.18f),
+                    shape = rowShape,
                   )
-                  .clickable {
+                  .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                  ) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSelectRegion(region.name)
                   }
@@ -451,12 +589,30 @@ fun SetupAppearanceStep(
               animationSpec = MonoOs7FloatSpring,
               label = "preview_island_scale",
             )
+          val islandTouch = rememberLiquidTouchGlassState(maxTiltDegrees = 5.5f)
           Box(
             modifier =
-              Modifier.graphicsLayer { alpha = islandAlpha; scaleX = islandScale; scaleY = islandScale }
+              Modifier
+                .liquidTouchPointerObserver(islandTouch)
+                .liquidTouchTiltTransform(
+                  state = islandTouch,
+                  scale = { islandScale * islandTouch.pressScale.value },
+                  alpha = { islandAlpha },
+                )
+                .shadow(
+                  elevation = 10.dp,
+                  shape = CircleShape,
+                  ambientColor = Color.Black.copy(alpha = 0.45f),
+                  spotColor = MonoOs7Palette.EmeraldMint.copy(alpha = 0.24f),
+                )
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.82f))
-                .border(0.8.dp, Color.White.copy(alpha = 0.32f), CircleShape)
+                .drawWithContent {
+                  drawContent()
+                  drawMonoOs7SpecularEdges(topAlpha = 0.78f, sideAlpha = 0.28f, insetFraction = 0.16f)
+                }
+                .liquidTouchGlassOverlay(islandTouch, MonoOs7GlassTokens, CircleShape)
+                .border(0.95.dp, Color.White.copy(alpha = 0.36f), CircleShape)
                 .padding(horizontal = 20.dp, vertical = 8.dp),
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -481,9 +637,14 @@ fun SetupAppearanceStep(
               Box(
                 modifier =
                   Modifier.size(44.dp)
+                    .shadow(8.dp, RoundedCornerShape(14.dp), ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = tint.copy(alpha = 0.42f))
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.90f), tint.copy(alpha = 0.45f))))
-                    .border(0.9.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
+                    .background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.92f), tint.copy(alpha = 0.48f))))
+                    .drawWithContent {
+                      drawContent()
+                      drawMonoOs7SpecularEdges(topAlpha = 0.88f, sideAlpha = 0.38f, insetFraction = 0.16f)
+                    }
+                    .border(0.95.dp, Color.White.copy(alpha = 0.62f), RoundedCornerShape(14.dp)),
               )
             }
           }
@@ -557,14 +718,15 @@ private fun AppearancePreviewCard(
   MonoOs7GlassCard(
     shape = RoundedCornerShape(22.dp),
     elevated = selected,
+    liquidTiltMaxDegrees = 4.4f,
+    cornerRadiusRatio = 0.24f,
+    onClick = onClick,
     modifier =
-      modifier
-        .clickable(onClick = onClick)
-        .border(
-          width = if (selected) 1.5.dp else 0.dp,
-          color = if (selected) MonoOs7Palette.ElectricCyan else Color.Transparent,
-          shape = RoundedCornerShape(22.dp),
-        ),
+      modifier.border(
+        width = if (selected) 1.5.dp else 0.dp,
+        color = if (selected) MonoOs7Palette.ElectricCyan else Color.Transparent,
+        shape = RoundedCornerShape(22.dp),
+      ),
   ) {
     Column(
       modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -629,9 +791,14 @@ fun SetupWifiStep(
         Box(
           modifier =
             Modifier.size(72.dp)
+              .shadow(14.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.42f), spotColor = statusTint.copy(alpha = 0.42f))
               .clip(CircleShape)
-              .background(statusTint.copy(alpha = 0.20f))
-              .border(1.2.dp, statusTint.copy(alpha = 0.56f), CircleShape),
+              .background(statusTint.copy(alpha = 0.22f))
+              .drawWithContent {
+                drawContent()
+                drawMonoOs7SpecularEdges(topAlpha = 0.88f, sideAlpha = 0.36f, insetFraction = 0.18f)
+              }
+              .border(1.2.dp, statusTint.copy(alpha = 0.62f), CircleShape),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
@@ -684,9 +851,14 @@ fun SetupSecurityStep(
             Box(
               modifier =
                 Modifier.size(46.dp)
+                  .shadow(10.dp, RoundedCornerShape(15.dp), ambientColor = Color.Black.copy(alpha = 0.38f), spotColor = MonoOs7Palette.LuminousViolet.copy(alpha = 0.42f))
                   .clip(RoundedCornerShape(15.dp))
-                  .background(MonoOs7Palette.LuminousViolet.copy(alpha = 0.24f))
-                  .border(0.9.dp, MonoOs7Palette.LuminousViolet.copy(alpha = 0.60f), RoundedCornerShape(15.dp)),
+                  .background(MonoOs7Palette.LuminousViolet.copy(alpha = 0.26f))
+                  .drawWithContent {
+                    drawContent()
+                    drawMonoOs7SpecularEdges(topAlpha = 0.86f, sideAlpha = 0.34f, insetFraction = 0.16f)
+                  }
+                  .border(1.dp, MonoOs7Palette.LuminousViolet.copy(alpha = 0.64f), RoundedCornerShape(15.dp)),
               contentAlignment = Alignment.Center,
             ) {
               Icon(Icons.Rounded.Face, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
@@ -718,9 +890,14 @@ fun SetupSecurityStep(
             Box(
               modifier =
                 Modifier.size(46.dp)
+                  .shadow(10.dp, RoundedCornerShape(15.dp), ambientColor = Color.Black.copy(alpha = 0.38f), spotColor = MonoOs7Palette.ElectricCyan.copy(alpha = 0.42f))
                   .clip(RoundedCornerShape(15.dp))
-                  .background(MonoOs7Palette.ElectricCyan.copy(alpha = 0.22f))
-                  .border(0.9.dp, MonoOs7Palette.ElectricCyan.copy(alpha = 0.56f), RoundedCornerShape(15.dp)),
+                  .background(MonoOs7Palette.ElectricCyan.copy(alpha = 0.24f))
+                  .drawWithContent {
+                    drawContent()
+                    drawMonoOs7SpecularEdges(topAlpha = 0.86f, sideAlpha = 0.34f, insetFraction = 0.16f)
+                  }
+                  .border(1.dp, MonoOs7Palette.ElectricCyan.copy(alpha = 0.62f), RoundedCornerShape(15.dp)),
               contentAlignment = Alignment.Center,
             ) {
               Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = MonoOs7Palette.ElectricCyan, modifier = Modifier.size(24.dp))
@@ -779,13 +956,18 @@ fun SetupMonoAiStep(
         Box(
           modifier =
             Modifier.size(72.dp)
+              .shadow(16.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = 0.44f), spotColor = MonoOs7Palette.ElectricCyan.copy(alpha = 0.48f))
               .clip(RoundedCornerShape(22.dp))
               .background(
                 Brush.linearGradient(
                   listOf(MonoOs7Palette.ElectricCyan, MonoOs7Palette.LuminousViolet),
                 ),
               )
-              .border(1.2.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(22.dp)),
+              .drawWithContent {
+                drawContent()
+                drawMonoOs7SpecularEdges(topAlpha = 0.94f, sideAlpha = 0.42f, insetFraction = 0.14f)
+              }
+              .border(1.2.dp, Color.White.copy(alpha = 0.72f), RoundedCornerShape(22.dp)),
           contentAlignment = Alignment.Center,
         ) {
           Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))

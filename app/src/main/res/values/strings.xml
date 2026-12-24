@@ -405,6 +405,8 @@
     <string name="drawer_launch_count_cd">Opened %1$d times</string>
     <string name="settings_drawer_sort_label">App Drawer Sort</string>
     <string name="settings_drawer_sort_helper">Order apps alphabetically or by how often you open them</string>
+    <string name="folder_google_title">Google</string>
+    <string name="google_app_install_unavailable">%1$s is not installed on this device</string>
 
     <!-- App Library -->
     <string name="app_library_title">App Library</string>

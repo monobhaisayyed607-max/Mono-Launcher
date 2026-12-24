@@ -260,7 +260,7 @@ class AppRepository(private val context: Context) {
       "bank", "upi", "theme", "scanner", "sim", "toolkit", "repair",
     ).any { pkg.contains(it) || lbl.contains(it) }
 
-  /** Selects up to 5 sensible default dock favorites from actually installed apps. */
+  /** Selects up to 5 default dock apps from installed packages: Phone, Contacts, Messages, Chrome/Browser, Camera. */
   fun pickDefaultDockPackages(allApps: List<AppEntry>): List<String> {
     val installedByPackage = allApps.associateBy { it.packageName }
     val selected = LinkedHashSet<String>()
@@ -277,7 +277,18 @@ class AppRepository(private val context: Context) {
       labelKeywords = listOf("phone", "dialer"),
     )?.let(selected::add)
 
-    // 2. Messages
+    // 2. Contacts
+    findFirstPackage(
+      installedByPackage,
+      listOf(
+        "com.google.android.contacts",
+        "com.android.contacts",
+        "com.samsung.android.app.contacts",
+      ),
+      labelKeywords = listOf("contacts"),
+    )?.let(selected::add)
+
+    // 3. Messages
     findFirstPackage(
       installedByPackage,
       listOf(
@@ -288,27 +299,7 @@ class AppRepository(private val context: Context) {
       labelKeywords = listOf("messages", "messaging", "sms"),
     )?.let(selected::add)
 
-    // 3. Camera
-    findFirstPackage(
-      installedByPackage,
-      listOf(
-        "com.google.android.GoogleCamera",
-        "com.android.camera2",
-        "com.android.camera",
-        "com.sec.android.app.camera",
-        "com.oneplus.camera",
-      ),
-      labelKeywords = listOf("camera"),
-    )?.let(selected::add)
-
-    // 4. WhatsApp (if installed)
-    findFirstPackage(
-      installedByPackage,
-      listOf("com.whatsapp", "com.whatsapp.w4b"),
-      labelKeywords = listOf("whatsapp"),
-    )?.let(selected::add)
-
-    // 5. Chrome / Browser
+    // 4. Chrome / Browser
     findFirstPackage(
       installedByPackage,
       listOf(
@@ -319,6 +310,19 @@ class AppRepository(private val context: Context) {
         "com.brave.browser",
       ),
       labelKeywords = listOf("chrome", "browser"),
+    )?.let(selected::add)
+
+    // 5. Camera
+    findFirstPackage(
+      installedByPackage,
+      listOf(
+        "com.google.android.GoogleCamera",
+        "com.android.camera2",
+        "com.android.camera",
+        "com.sec.android.app.camera",
+        "com.oneplus.camera",
+      ),
+      labelKeywords = listOf("camera"),
     )?.let(selected::add)
 
     // Fill any remaining dock slots up to 5 with the first available installed apps.
@@ -333,111 +337,36 @@ class AppRepository(private val context: Context) {
   }
 
   /**
-   * Selects up to [maxCount] installed apps for pre-populating the Home Screen grid out of the box,
-   * prioritizing flagship apps (Settings, Camera, Photos, Clock, Notes, Calculator, Music,
-   * Calendar, Chrome, WhatsApp, YouTube, Files, Mono AI Chat, etc.) without duplicating dock items.
+   * Detects installed Google apps automatically via PackageManager for the default 3×3 "Google"
+   * Liquid Glass folder (Google, Gmail, Maps, YouTube, Meet, Photos, Calendar, Gemini, Contacts).
+   */
+  fun pickDefaultGoogleFolderPackages(allApps: List<AppEntry>): List<String> {
+    if (allApps.isEmpty()) return emptyList()
+    val installedByPackage = allApps.associateBy { it.packageName }
+    val selected = LinkedHashSet<String>()
+    for (spec in com.example.ui.components.GoogleSuiteCatalog) {
+      findFirstPackage(installedByPackage, spec.allPackages, spec.keywords)?.let(selected::add)
+      if (selected.size >= 9) break
+    }
+    return selected.take(9)
+  }
+
+  /**
+   * Selects ONLY the 4 essential default apps for Page 1 left-side 2×2 block alongside the large
+   * 2×2 "Google" folder: Clock, Settings, Albums (Photos/Gallery), and Play Store.
+   * Never adds loose Google extras (Gmail, Maps, YouTube, Calendar, Drive, Files, YT Music)
+   * or test/system utilities (MTaaS Tools, Safety).
    */
   fun pickDefaultHomePackages(
     allApps: List<AppEntry>,
     dockPackages: Collection<String>,
-    maxCount: Int = 20,
-  ): List<String> {
-    if (allApps.isEmpty()) return emptyList()
-    val excluded = dockPackages.toHashSet()
-    val installedByPackage = allApps.associateBy { it.packageName }
-    val selected = LinkedHashSet<String>()
-    val seenLabels = HashSet<String>()
-
-    fun tryAdd(pkg: String?) {
-      if (pkg == null || pkg in excluded || pkg in selected) return
-      val entry = installedByPackage[pkg] ?: return
-      val normLabel = entry.label.replace(Regex("\\s+"), " ").trim().lowercase()
-      if (normLabel.isEmpty() || seenLabels.add(normLabel)) {
-        selected.add(pkg)
-      }
-    }
-
-    val curatedSlots =
-      listOf(
-        listOf("com.android.settings", "com.samsung.android.settings") to listOf("settings"),
-        listOf(
-          "com.google.android.GoogleCamera",
-          "com.android.camera2",
-          "com.android.camera",
-          "com.sec.android.app.camera",
-          "com.oneplus.camera",
-        ) to listOf("camera"),
-        listOf(
-          "com.google.android.apps.photos",
-          "com.android.gallery3d",
-          "com.sec.android.gallery3d",
-          "com.oneplus.gallery",
-        ) to listOf("photos", "gallery"),
-        listOf(
-          "com.google.android.deskclock",
-          "com.android.deskclock",
-          "com.sec.android.app.clockpackage",
-        ) to listOf("clock", "alarm"),
-        listOf(
-          "com.google.android.keep",
-          "com.samsung.android.app.notes",
-          "com.miui.notes",
-          "com.oneplus.note",
-        ) to listOf("notes", "keep"),
-        listOf(
-          "com.google.android.calculator",
-          "com.android.calculator2",
-          "com.sec.android.app.popupcalculator",
-        ) to listOf("calculator"),
-        listOf(
-          "com.google.android.apps.youtube.music",
-          "com.spotify.music",
-          "com.sec.android.app.music",
-          "com.android.music",
-        ) to listOf("music", "spotify"),
-        listOf(
-          "com.google.android.calendar",
-          "com.android.calendar",
-          "com.samsung.android.calendar",
-        ) to listOf("calendar"),
-        listOf(
-          "com.android.chrome",
-          "com.google.android.apps.chrome",
-          "com.sec.android.app.sbrowser",
-          "org.mozilla.firefox",
-          "com.brave.browser",
-        ) to listOf("chrome", "browser"),
-        listOf("com.whatsapp", "com.whatsapp.w4b") to listOf("whatsapp"),
-        listOf("com.google.android.youtube") to listOf("youtube"),
-        listOf(
-          "com.google.android.apps.nbu.files",
-          "com.google.android.documentsui",
-          "com.android.documentsui",
-          "com.sec.android.app.myfiles",
-        ) to listOf("files", "my files"),
-        listOf(MonoCompanionApps.MONO_AI_CHAT_PACKAGE) to listOf("mono ai", "mono chat"),
-        listOf("com.google.android.gm") to listOf("gmail", "mail"),
-        listOf("com.google.android.apps.maps") to listOf("maps"),
-        listOf("com.android.vending") to listOf("play store", "store"),
-        listOf("com.google.android.contacts", "com.android.contacts") to listOf("contacts"),
-        listOf("com.google.android.apps.messaging", "com.android.mms") to listOf("messages", "messaging"),
-        listOf("com.google.android.dialer", "com.android.dialer") to listOf("phone", "dialer"),
-        listOf("com.google.android.apps.docs") to listOf("drive", "docs"),
-      )
-
-    for ((candidates, keywords) in curatedSlots) {
-      if (selected.size >= maxCount) break
-      tryAdd(findFirstPackage(installedByPackage, candidates, keywords))
-    }
-
-    // Fill any remaining slots with installed non-dock apps (alphabetical/natural order).
-    for (app in allApps) {
-      if (selected.size >= maxCount) break
-      tryAdd(app.packageName)
-    }
-
-    return selected.take(maxCount)
-  }
+    maxCount: Int = DEFAULT_ESSENTIAL_HOME_COUNT,
+  ): List<String> =
+    pickEssentialLeftHomeApps(
+      allApps = allApps,
+      dockPackages = dockPackages,
+      maxCount = maxCount,
+    ).map { it.packageName }
 
   private fun findFirstPackage(
     installedByPackage: Map<String, AppEntry>,
@@ -797,5 +726,91 @@ class AppRepository(private val context: Context) {
 
   companion object {
     private const val ICON_CACHE_SIZE_PX = 224
+    const val DEFAULT_ESSENTIAL_HOME_COUNT = 4
+
+    /** Loose/test icons permanently excluded from the minimal default Home Screen layout. */
+    private val EXCLUDED_DEFAULT_HOME_PACKAGES =
+      setOf(
+        "com.google.android.gm",
+        "com.google.android.apps.maps",
+        "com.google.android.youtube",
+        "com.google.android.calendar",
+        "com.google.android.apps.docs",
+        "com.google.android.apps.drive",
+        "com.google.android.apps.nbu.files",
+        "com.google.android.documentsui",
+        "com.android.documentsui",
+        "com.google.android.apps.youtube.music",
+        "com.google.android.apps.safetyhub",
+      )
+
+    private val EXCLUDED_DEFAULT_HOME_KEYWORDS =
+      listOf("mtaas", "safety")
+
+    /** Ordered 4 essential slots for the left 2×2 block on Page 1. */
+    private val ESSENTIAL_LEFT_SLOTS: List<Pair<List<String>, List<String>>> =
+      listOf(
+        listOf(
+          "com.google.android.deskclock",
+          "com.android.deskclock",
+          "com.sec.android.app.clockpackage",
+        ) to listOf("clock", "alarm"),
+        listOf(
+          "com.android.settings",
+          "com.samsung.android.settings",
+        ) to listOf("settings"),
+        listOf(
+          "com.vivo.gallery",
+          "com.bbk.gallery",
+          "com.android.gallery3d",
+          "com.sec.android.gallery3d",
+          "com.oneplus.gallery",
+          "com.google.android.apps.photosgo",
+          "com.google.android.apps.photos",
+        ) to listOf("albums", "gallery", "photos"),
+        listOf(
+          "com.android.vending",
+        ) to listOf("play store", "playstore"),
+      )
+
+    fun isExcludedDefaultHomeApp(app: AppEntry): Boolean {
+      val pkg = app.packageName.lowercase()
+      val lbl = app.searchKey.ifBlank { app.label.lowercase() }
+      if (pkg in EXCLUDED_DEFAULT_HOME_PACKAGES) return true
+      return EXCLUDED_DEFAULT_HOME_KEYWORDS.any { kw -> pkg.contains(kw) || lbl.contains(kw) }
+    }
+
+    /**
+     * Resolves ONLY the 4 essential left-side 2×2 Home Screen apps:
+     * Clock, Settings, Albums (Photos/Gallery), and Play Store.
+     */
+    fun pickEssentialLeftHomeApps(
+      allApps: List<AppEntry>,
+      dockPackages: Collection<String>,
+      maxCount: Int = DEFAULT_ESSENTIAL_HOME_COUNT,
+    ): List<AppEntry> {
+      if (allApps.isEmpty() || maxCount <= 0) return emptyList()
+      val excluded = dockPackages.toHashSet()
+      val installedByPackage = allApps.associateBy { it.packageName }
+      val selected = LinkedHashMap<String, AppEntry>()
+
+      for ((candidates, keywords) in ESSENTIAL_LEFT_SLOTS) {
+        if (selected.size >= maxCount) break
+        val matched =
+          candidates
+            .firstOrNull { pkg -> pkg in installedByPackage && pkg !in excluded && pkg !in selected }
+            ?.let { installedByPackage[it] }
+            ?: allApps.firstOrNull { app ->
+              app.packageName !in excluded &&
+                app.packageName !in selected &&
+                !isExcludedDefaultHomeApp(app) &&
+                keywords.any { kw -> app.searchKey == kw || app.searchKey.startsWith("$kw ") }
+            }
+        if (matched != null) {
+          selected[matched.packageName] = matched
+        }
+      }
+      return selected.values.take(maxCount)
+    }
   }
 }

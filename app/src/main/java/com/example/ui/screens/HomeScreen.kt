@@ -104,6 +104,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
 import com.example.R
+import com.example.data.AppRepository
 import com.example.model.AppEntry
 import com.example.model.EditableHomePage
 import com.example.model.GestureAction
@@ -126,6 +127,7 @@ import com.example.ui.components.FloatingLiquidGlassPagePill
 import com.example.ui.components.FolderPreviewTile
 import com.example.ui.components.HealthGlassWidget
 import com.example.ui.components.HeroTopWidgetsRow
+import com.example.ui.components.LargeGoogleFolderTile
 import com.example.ui.components.LauncherAppIconTile
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.MonoMotion
@@ -188,6 +190,7 @@ fun HomeScreen(
   onMergeAppsIntoFolder: (draggedApp: AppEntry, targetApp: AppEntry, fromDock: Boolean) -> Unit,
   onDropAppIntoFolder: (folderId: String, app: AppEntry, fromDock: Boolean) -> Unit,
   onOpenFolder: (folderId: String) -> Unit,
+  onOpenFolderWithBounds: ((folderId: String, Rect) -> Unit)? = null,
   onExpandAppLibraryCategory: (categoryName: String) -> Unit,
   onPickCollagePhotos: () -> Unit,
   onRemoveCollagePhoto: (String) -> Unit,
@@ -850,6 +853,8 @@ fun HomeScreen(
                 onToggleMediaPlayback = onToggleMediaPlayback,
                 onOpenOriginIsland = onOpenOriginIsland,
                 onLaunchApp = onLaunchApp,
+                onOpenFolder = onOpenFolder,
+                onOpenFolderWithBounds = onOpenFolderWithBounds,
                 onShowQuickAction = onShowQuickAction,
                 onDoubleTapEmptySpace = {
                   if (uiState.settings.doubleTapAction != GestureAction.NONE) {
@@ -961,6 +966,7 @@ fun HomeScreen(
                 },
                 onItemDragEnd = { finishDrag() },
                 onOpenFolder = onOpenFolder,
+                onOpenFolderWithBounds = onOpenFolderWithBounds,
                 onStartWeatherDrag = { rect, localOffset ->
                   haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                   dragMovedDistance = 0f
@@ -1304,6 +1310,8 @@ private fun HeroHomePage(
   onToggleMediaPlayback: () -> Unit,
   onOpenOriginIsland: () -> Unit,
   onLaunchApp: (AppEntry, Rect) -> Unit,
+  onOpenFolder: (String) -> Unit = {},
+  onOpenFolderWithBounds: ((String, Rect) -> Unit)? = null,
   onShowQuickAction: (HomeQuickActionRequest) -> Unit,
   onDoubleTapEmptySpace: () -> Unit,
   homeWidgetsSlot: @Composable () -> Unit = {},
@@ -1312,27 +1320,28 @@ private fun HeroHomePage(
   val settings = uiState.settings
   val status = uiState.systemStatus
 
-  val heroFavoriteApps =
+  val googleFolder =
+    remember(uiState.settings.folders) {
+      uiState.settings.folders.firstOrNull {
+        it.id == com.example.ui.components.DEFAULT_GOOGLE_FOLDER_ID
+      }
+    }
+  val googleFolderApps =
+    remember(googleFolder, uiState.appsByPackage) {
+      googleFolder?.packages?.mapNotNull { uiState.appsByPackage[it] }.orEmpty()
+    }
+  val heroEssentialApps =
     remember(uiState.allApps, uiState.dockApps, uiState.pinnedApps) {
       val dockPkgs = uiState.dockApps.map { it.packageName }.toSet()
-      val seenPkgs = HashSet<String>()
-      val seenLabels = HashSet<String>()
-      val candidates = uiState.pinnedApps + uiState.allApps
-      buildList {
-        for (app in candidates) {
-          if (app.packageName in dockPkgs) continue
-          val normLabel =
-            app.label
-              .replace(Regex("[\\u200B-\\u200D\\uFEFF\\u00A0]"), " ")
-              .replace(Regex("\\s+"), " ")
-              .trim()
-              .lowercase()
-          if (seenPkgs.add(app.packageName) && (normLabel.isEmpty() || seenLabels.add(normLabel))) {
-            add(app)
-            if (size >= 16) break
-          }
+      val preferred =
+        uiState.pinnedApps.filter { app ->
+          app.packageName !in dockPkgs && !AppRepository.isExcludedDefaultHomeApp(app)
         }
-      }
+      AppRepository.pickEssentialLeftHomeApps(
+        allApps = (preferred + uiState.allApps).distinctBy { it.packageName },
+        dockPackages = dockPkgs,
+        maxCount = AppRepository.DEFAULT_ESSENTIAL_HOME_COUNT,
+      )
     }
 
   Column(
@@ -1546,49 +1555,80 @@ private fun HeroHomePage(
       }
     }
 
-    if (heroFavoriteApps.isNotEmpty()) {
-      Spacer(modifier = Modifier.height(6.dp))
+    if (googleFolder != null || heroEssentialApps.isNotEmpty()) {
+      Spacer(modifier = Modifier.height(8.dp))
       val iconSize = settings.iconSizeDp.coerceIn(48f, 58f).dp
-      val rows = heroFavoriteApps.chunked(4)
-      Column(
+      val leftRowVerticalGap = 12.dp
+      val largeFolderPreferredSize = iconSize * 2f + leftRowVerticalGap + 22.dp
+
+      Row(
         modifier =
           Modifier.fillMaxWidth().graphicsLayer {
             val offset = pageOffsetProvider()
             translationX =
               if (offset.absoluteValue > 0.001f) offset * (size.width * 0.028f) else 0f
           },
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
       ) {
-        rows.forEach { rowApps ->
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            rowApps.forEach { app ->
-              val tileBounds = remember(app.packageName) { arrayOf(Rect.Zero) }
-              LauncherAppIconTile(
-                app = app,
-                iconSize = iconSize,
-                showLabel = true,
-                enableLiquidTouch = true,
-                onClick = { onLaunchApp(app, tileBounds[0]) },
-                onLongClick = {
-                  onShowQuickAction(
-                    HomeQuickActionRequest(
-                      source = QuickActionSource.HOME_GRID,
-                      anchorRect = tileBounds[0],
-                      app = app,
-                    ),
+        // Left side: crisp 2×2 block of ONLY the 4 essential apps (Clock, Settings, Albums/Photos, Play Store).
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(leftRowVerticalGap),
+        ) {
+          for (rowIdx in 0 until 2) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.Top,
+            ) {
+              for (colIdx in 0 until 2) {
+                val appItem = heroEssentialApps.getOrNull(rowIdx * 2 + colIdx)
+                if (appItem != null) {
+                  val tileBounds = remember(appItem.packageName) { arrayOf(Rect.Zero) }
+                  LauncherAppIconTile(
+                    app = appItem,
+                    iconSize = iconSize,
+                    showLabel = true,
+                    enableLiquidTouch = true,
+                    onClick = { onLaunchApp(appItem, tileBounds[0]) },
+                    onLongClick = {
+                      onShowQuickAction(
+                        HomeQuickActionRequest(
+                          source = QuickActionSource.HOME_GRID,
+                          anchorRect = tileBounds[0],
+                          app = appItem,
+                        ),
+                      )
+                    },
+                    onBoundsChanged = { rect -> tileBounds[0] = rect },
+                    modifier = Modifier.weight(1f),
                   )
-                },
-                onBoundsChanged = { rect -> tileBounds[0] = rect },
-                modifier = Modifier.weight(1f),
-              )
-            }
-            repeat(4 - rowApps.size) {
-              Spacer(modifier = Modifier.weight(1f))
+                } else {
+                  Spacer(modifier = Modifier.weight(1f))
+                }
+              }
             }
           }
+        }
+
+        // Right side: one large 2×2 Dark 3D Liquid Glass "Google" folder with a 3×3 mini-icon preview grid.
+        if (googleFolder != null) {
+          val googleFolderBounds = remember(googleFolder.id) { arrayOf(Rect.Zero) }
+          LargeGoogleFolderTile(
+            folder = googleFolder,
+            apps = googleFolderApps,
+            preferredSize = largeFolderPreferredSize,
+            enableLiquidTouch = true,
+            onBoundsChanged = { rect -> googleFolderBounds[0] = rect },
+            onClick = {
+              onOpenFolderWithBounds?.invoke(googleFolder.id, googleFolderBounds[0])
+                ?: onOpenFolder(googleFolder.id)
+            },
+            modifier = Modifier.weight(1f),
+          )
+        } else {
+          Spacer(modifier = Modifier.weight(1f))
         }
       }
     }
@@ -1624,6 +1664,7 @@ private fun PinnedAppsHomePage(
   onItemDrag: (Offset) -> Unit,
   onItemDragEnd: () -> Unit,
   onOpenFolder: (String) -> Unit,
+  onOpenFolderWithBounds: ((String, Rect) -> Unit)? = null,
   onStartWeatherDrag: (Rect, Offset) -> Unit,
   onWeatherDrag: (Offset) -> Unit,
   onWeatherDragEnd: () -> Unit,
@@ -1844,6 +1885,7 @@ private fun PinnedAppsHomePage(
                         folder.packages.mapNotNull { appsByPackage[it] }
                       }
                       val isDraggingThis = draggingFolderId == folder.id
+                      val folderBounds = remember(folder.id) { arrayOf(Rect.Zero) }
                       Box(
                         modifier =
                           Modifier.fillMaxSize()
@@ -1872,7 +1914,11 @@ private fun PinnedAppsHomePage(
                           apps = previewApps,
                           iconSize = iconSizeDp.dp,
                           isMergeHighlighted = isMergeTarget,
-                          onClick = { onOpenFolder(folder.id) },
+                          onBoundsChanged = { rect -> folderBounds[0] = rect },
+                          onClick = {
+                            onOpenFolderWithBounds?.invoke(folder.id, folderBounds[0])
+                              ?: onOpenFolder(folder.id)
+                          },
                           modifier = Modifier.fillMaxSize(),
                         )
                       }

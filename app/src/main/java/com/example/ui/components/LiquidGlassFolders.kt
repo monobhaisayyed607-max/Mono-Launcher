@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,11 +48,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -77,9 +81,16 @@ fun FolderPreviewTile(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   enableLiquidTouch: Boolean = true,
+  onBoundsChanged: (Rect) -> Unit = {},
 ) {
   val glass = MonoGlass
-  val preview = apps.take(4)
+  val isGoogleFolder = folder.id == DEFAULT_GOOGLE_FOLDER_ID
+  val useThreeByThree = isGoogleFolder || apps.size > 4
+  val googleSlots =
+    remember(isGoogleFolder, apps) {
+      if (isGoogleFolder) resolveGoogleFolderSlots(apps) else emptyList()
+    }
+  val preview = remember(apps, useThreeByThree) { apps.take(if (useThreeByThree) 9 else 4) }
   val interactionSource = remember { MutableInteractionSource() }
   val isPressed by interactionSource.collectIsPressedAsState()
   val isHovered by interactionSource.collectIsHoveredAsState()
@@ -135,7 +146,9 @@ fun FolderPreviewTile(
       }
     Box(
       modifier =
-        Modifier.size(iconSize).let { base ->
+        Modifier.size(iconSize)
+          .onGloballyPositioned { onBoundsChanged(it.boundsInRoot()) }
+          .let { base ->
           if (liquidTouchState != null) {
             base
               .liquidTouchPointerObserver(liquidTouchState)
@@ -175,7 +188,7 @@ fun FolderPreviewTile(
             )
             .background(
               Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = if (glass.isDark) 0.10f else 0.42f),
+                0.0f to Color.White.copy(alpha = if (glass.isDark) 0.12f else 0.44f),
                 0.38f to Color.Transparent,
               ),
             )
@@ -195,26 +208,65 @@ fun FolderPreviewTile(
               brush = glass.auroraBorderBrush,
               shape = DefaultIosSquircleShape,
             )
-            .padding(iconSize * 0.12f),
+            .padding(iconSize * (if (useThreeByThree) 0.105f else 0.12f)),
         contentAlignment = Alignment.Center,
       ) {
-        val miniSize = iconSize * 0.32f
-        Column(verticalArrangement = Arrangement.spacedBy(iconSize * 0.06f)) {
-          Row(horizontalArrangement = Arrangement.spacedBy(iconSize * 0.06f)) {
-            preview.getOrNull(0)?.let {
-              StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
-            } ?: Spacer(modifier = Modifier.size(miniSize))
-            preview.getOrNull(1)?.let {
-              StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
-            } ?: Spacer(modifier = Modifier.size(miniSize))
+        if (useThreeByThree) {
+          val miniSize = iconSize * 0.225f
+          val gap = iconSize * 0.048f
+          Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (row in 0 until 3) {
+              Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                for (col in 0 until 3) {
+                  val idx = row * 3 + col
+                  if (isGoogleFolder) {
+                    when (val slot = googleSlots.getOrNull(idx)) {
+                      is GoogleFolderSlot.Installed ->
+                        StyledAppIconBadge(
+                          icon = slot.app.icon,
+                          size = miniSize,
+                          packageName = slot.app.packageName,
+                          label = slot.app.label,
+                          elevatedShadow = false,
+                        )
+                      is GoogleFolderSlot.Fallback ->
+                        GoogleFallbackBadge(spec = slot.spec, size = miniSize)
+                      null -> Spacer(modifier = Modifier.size(miniSize))
+                    }
+                  } else {
+                    preview.getOrNull(idx)?.let {
+                      StyledAppIconBadge(
+                        icon = it.icon,
+                        size = miniSize,
+                        packageName = it.packageName,
+                        label = it.label,
+                        elevatedShadow = false,
+                      )
+                    } ?: Spacer(modifier = Modifier.size(miniSize))
+                  }
+                }
+              }
+            }
           }
-          Row(horizontalArrangement = Arrangement.spacedBy(iconSize * 0.06f)) {
-            preview.getOrNull(2)?.let {
-              StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
-            } ?: Spacer(modifier = Modifier.size(miniSize))
-            preview.getOrNull(3)?.let {
-              StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
-            } ?: Spacer(modifier = Modifier.size(miniSize))
+        } else {
+          val miniSize = iconSize * 0.32f
+          Column(verticalArrangement = Arrangement.spacedBy(iconSize * 0.06f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(iconSize * 0.06f)) {
+              preview.getOrNull(0)?.let {
+                StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
+              } ?: Spacer(modifier = Modifier.size(miniSize))
+              preview.getOrNull(1)?.let {
+                StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
+              } ?: Spacer(modifier = Modifier.size(miniSize))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(iconSize * 0.06f)) {
+              preview.getOrNull(2)?.let {
+                StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
+              } ?: Spacer(modifier = Modifier.size(miniSize))
+              preview.getOrNull(3)?.let {
+                StyledAppIconBadge(icon = it.icon, size = miniSize, packageName = it.packageName, label = it.label, elevatedShadow = false)
+              } ?: Spacer(modifier = Modifier.size(miniSize))
+            }
           }
         }
       }
@@ -233,6 +285,211 @@ fun FolderPreviewTile(
       textAlign = TextAlign.Center,
       modifier = Modifier.padding(horizontal = 2.dp),
     )
+  }
+}
+
+/**
+ * Large 2×2 Dark 3D Liquid Glass folder rendered on the right half of the minimal Vivo-style
+ * Page 1 layout. Displays a crisp 3×3 preview grid of Google apps with built-in fallbacks,
+ * specular glass borders, interactive liquid touch ripples, and subtle 3D spring press tilt.
+ */
+@Composable
+fun LargeGoogleFolderTile(
+  folder: HomeFolder,
+  apps: List<AppEntry>,
+  preferredSize: Dp,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  enableLiquidTouch: Boolean = true,
+  onBoundsChanged: (Rect) -> Unit = {},
+) {
+  val glass = MonoGlass
+  val googleSlots = remember(apps) { resolveGoogleFolderSlots(apps) }
+  val interactionSource = remember { MutableInteractionSource() }
+  val isPressed by interactionSource.collectIsPressedAsState()
+  val isHovered by interactionSource.collectIsHoveredAsState()
+  val liquidTouchState =
+    if (enableLiquidTouch) rememberLiquidTouchGlassState(maxTiltDegrees = 4.2f) else null
+
+  val scaleState =
+    animateFloatAsState(
+      targetValue =
+        when {
+          isPressed -> 0.94f
+          isHovered -> 1.025f
+          else -> 1.0f
+        },
+      animationSpec = if (isPressed || !isHovered) MonoMotion.IconPressSpring else MonoMotion.IconHoverSpring,
+      label = "large_google_folder_scale",
+    )
+  val liftDpState =
+    animateFloatAsState(
+      targetValue =
+        when {
+          isPressed -> 1.5f
+          isHovered -> -2.0f
+          else -> 0f
+        },
+      animationSpec = if (isPressed || !isHovered) MonoMotion.IconPressSpring else MonoMotion.IconHoverSpring,
+      label = "large_google_folder_lift",
+    )
+
+  val notifCounts = LocalNotificationCounts.current
+  val badgeConfig = LocalNotificationBadgeConfig.current
+  val folderUnreadCount =
+    remember(folder.packages, notifCounts) {
+      folder.packages.sumOf { notifCounts[it] ?: 0 }
+    }
+
+  BoxWithConstraints(
+    modifier = modifier,
+    contentAlignment = Alignment.TopCenter,
+  ) {
+    val folderSize = minOf(maxWidth, preferredSize).coerceAtLeast(116.dp)
+    val folderShape = RoundedCornerShape((folderSize * 0.21f).coerceIn(24.dp, 32.dp))
+    val innerPadding = folderSize * 0.105f
+    val gap = folderSize * 0.052f
+    val miniSize = ((folderSize - innerPadding * 2f - gap * 2f) / 3f).coerceAtLeast(24.dp)
+
+    Column(
+      modifier =
+        Modifier
+          .graphicsLayer {
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
+            translationY = liftDpState.value * density
+          }
+          .hoverable(interactionSource)
+          .clickable(
+            interactionSource = interactionSource,
+            indication = if (enableLiquidTouch) null else ripple(bounded = false, color = glass.accentCyan.copy(alpha = 0.2f)),
+            onClick = onClick,
+          )
+          .testTag("home_folder_large_${folder.id}"),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      Box(
+        modifier =
+          Modifier.size(folderSize)
+            .onGloballyPositioned { onBoundsChanged(it.boundsInRoot()) }
+            .let { base ->
+            if (liquidTouchState != null) {
+              base
+                .liquidTouchPointerObserver(liquidTouchState)
+                .liquidTouchTiltTransform(
+                  state = liquidTouchState,
+                  scale = { 1f },
+                  translationYDp = { 0f },
+                )
+                .liquidTouchOuterGlow(
+                  state = liquidTouchState,
+                  glass = glass,
+                )
+            } else {
+              base
+            }
+          },
+      ) {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .shadow(
+                elevation = 16.dp,
+                shape = folderShape,
+                ambientColor = Color.Black.copy(alpha = 0.42f),
+                spotColor = Color.Black.copy(alpha = 0.50f),
+              )
+              .clip(folderShape)
+              .background(
+                if (glass.isDark) {
+                  Brush.verticalGradient(
+                    colors =
+                      listOf(
+                        Color(0xFF1F2738).copy(alpha = 0.68f),
+                        Color(0xFF101522).copy(alpha = 0.78f),
+                      ),
+                  )
+                } else {
+                  Brush.verticalGradient(
+                    colors =
+                      listOf(
+                        Color.White.copy(alpha = 0.62f),
+                        Color(0xFFE7EEF8).copy(alpha = 0.50f),
+                      ),
+                  )
+                },
+              )
+              .background(
+                Brush.linearGradient(
+                  0.0f to Color.White.copy(alpha = if (glass.isDark) 0.16f else 0.48f),
+                  0.42f to Color.Transparent,
+                  1.0f to glass.accentCyan.copy(alpha = if (glass.isDark) 0.06f else 0.04f),
+                ),
+              )
+              .let { base ->
+                if (liquidTouchState != null) {
+                  base.liquidTouchGlassOverlay(
+                    state = liquidTouchState,
+                    glass = glass,
+                    shape = folderShape,
+                  )
+                } else {
+                  base
+                }
+              }
+              .border(
+                width = 1.dp,
+                brush =
+                  Brush.linearGradient(
+                    0.0f to Color.White.copy(alpha = if (glass.isDark) 0.40f else 0.80f),
+                    0.45f to Color.White.copy(alpha = if (glass.isDark) 0.14f else 0.35f),
+                    1.0f to glass.accentCyan.copy(alpha = if (glass.isDark) 0.24f else 0.22f),
+                  ),
+                shape = folderShape,
+              )
+              .padding(innerPadding),
+          contentAlignment = Alignment.Center,
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (row in 0 until 3) {
+              Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                for (col in 0 until 3) {
+                  val idx = row * 3 + col
+                  when (val slot = googleSlots.getOrNull(idx)) {
+                    is GoogleFolderSlot.Installed ->
+                      StyledAppIconBadge(
+                        icon = slot.app.icon,
+                        size = miniSize,
+                        packageName = slot.app.packageName,
+                        label = slot.app.label,
+                        elevatedShadow = false,
+                      )
+                    is GoogleFolderSlot.Fallback ->
+                      GoogleFallbackBadge(spec = slot.spec, size = miniSize)
+                    null -> Spacer(modifier = Modifier.size(miniSize))
+                  }
+                }
+              }
+            }
+          }
+        }
+        AnimatedNotificationBadge(
+          count = folderUnreadCount,
+          config = badgeConfig,
+        )
+      }
+      Spacer(modifier = Modifier.height(6.dp))
+      Text(
+        text = folder.title,
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+        color = glass.textPrimary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(horizontal = 4.dp),
+      )
+    }
   }
 }
 

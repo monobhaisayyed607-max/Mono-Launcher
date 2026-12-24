@@ -3,8 +3,10 @@ package com.example.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -109,7 +111,7 @@ private const val MAX_FOLDER_TITLE_LEN = 24
 private val FolderItemPopSpring =
   spring<Float>(
     dampingRatio = 0.72f,
-    stiffness = 620f,
+    stiffness = 360f,
   )
 
 /**
@@ -128,15 +130,25 @@ fun ExpandedFolderOverlay(
   onDissolveFolder: (folderId: String) -> Unit,
   allApps: List<AppEntry> = emptyList(),
   onAddAppToFolder: ((folderId: String, app: AppEntry) -> Unit)? = null,
+  sourceRect: Rect = Rect.Zero,
 ) {
   val glass = MonoGlass
 
   AnimatedVisibility(
     visible = folder != null,
-    enter = fadeIn(animationSpec = MonoMotion.SpotlightSpring),
-    exit = fadeOut(animationSpec = MonoMotion.SpotlightSpring),
+    enter = fadeIn(animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f)),
+    exit = fadeOut(animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f)),
   ) {
     val active = folder ?: return@AnimatedVisibility
+    val expandProgress by
+      transition.animateFloat(
+        transitionSpec = { spring(dampingRatio = 0.72f, stiffness = 360f) },
+        label = "folder_3d_expand_progress",
+      ) { state ->
+        if (state == EnterExitState.Visible) 1f else 0f
+      }
+    val expandScale = 0.36f + 0.64f * expandProgress
+    val expandTiltX = (1f - expandProgress) * 9f
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val titleFocusRequester = remember { FocusRequester() }
@@ -217,6 +229,13 @@ fun ExpandedFolderOverlay(
           seenPkgs.add(app.packageName) && (key.isEmpty() || seenLabels.add(key))
         }.take(MAX_FOLDER_APPS)
       }
+
+    val isGoogleFolder = active.id == DEFAULT_GOOGLE_FOLDER_ID
+    val googleSlots =
+      remember(isGoogleFolder, uniqueFolderApps) {
+        if (isGoogleFolder) resolveGoogleFolderSlots(uniqueFolderApps) else emptyList()
+      }
+    val displayedCount = if (isGoogleFolder) googleSlots.size else uniqueFolderApps.size
 
     val notifCounts = LocalNotificationCounts.current
     val badgeConfig = LocalNotificationBadgeConfig.current
@@ -299,22 +318,42 @@ fun ExpandedFolderOverlay(
         }
       }
 
-      // Centered full-screen folder hero: Header + Title Editor + 3D Liquid Glass Card + Action Bar.
-      Column(
-        modifier =
-          Modifier.fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .windowInsetsPadding(WindowInsets.ime)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 20.dp)
-            .animateEnterExit(
-              enter = scaleIn(initialScale = 0.86f, animationSpec = MonoMotion.SpotlightSpring),
-              exit = scaleOut(targetScale = 0.90f, animationSpec = MonoMotion.SpotlightSpring),
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-      ) {
+      // Centered full-screen folder hero anchored smoothly to the tapped folder's exact origin rect.
+      BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val originOffsetX =
+          if (sourceRect.width > 4f && sourceRect.height > 4f) {
+            sourceRect.center.x - constraints.maxWidth * 0.5f
+          } else {
+            0f
+          }
+        val originOffsetY =
+          if (sourceRect.width > 4f && sourceRect.height > 4f) {
+            sourceRect.center.y - constraints.maxHeight * 0.5f
+          } else {
+            0f
+          }
+
+        Column(
+          modifier =
+            Modifier.fillMaxSize()
+              .windowInsetsPadding(WindowInsets.statusBars)
+              .windowInsetsPadding(WindowInsets.navigationBars)
+              .windowInsetsPadding(WindowInsets.ime)
+              .verticalScroll(rememberScrollState())
+              .padding(horizontal = 20.dp, vertical = 20.dp)
+              .graphicsLayer {
+                val safeScale = expandScale.coerceAtLeast(0.20f)
+                scaleX = safeScale
+                scaleY = safeScale
+                translationX = originOffsetX * (1f - expandProgress)
+                translationY = originOffsetY * (1f - expandProgress)
+                rotationX = expandTiltX
+                cameraDistance = 16f * density
+                alpha = expandProgress.coerceIn(0f, 1f)
+              },
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
+        ) {
         Spacer(modifier = Modifier.height(28.dp))
 
         // Customizable Folder Title header (display mode ↔ glowing inline editor + quick presets).
@@ -522,7 +561,7 @@ fun ExpandedFolderOverlay(
               ) {
                 FolderMetaPill(
                   icon = Icons.Rounded.GridView,
-                  label = stringResource(R.string.folder_app_count_format, uniqueFolderApps.size),
+                  label = stringResource(R.string.folder_app_count_format, displayedCount),
                   tint = glass.textSecondary,
                   borderColor = Color.White.copy(alpha = 0.16f),
                 )
@@ -542,7 +581,7 @@ fun ExpandedFolderOverlay(
 
         Spacer(modifier = Modifier.height(22.dp))
 
-        // Main floating Dark 3D Liquid Glass 3×3 folder card.
+        // Main floating Dark 3D Liquid Glass 3×3 folder card with spring 3D expand animation.
         LiquidGlassSurface(
           shape = RoundedCornerShape(36.dp),
           elevated = true,
@@ -551,6 +590,12 @@ fun ExpandedFolderOverlay(
           modifier =
             Modifier.fillMaxWidth()
               .widthIn(max = 420.dp)
+              .graphicsLayer {
+                scaleX = expandScale
+                scaleY = expandScale
+                cameraDistance = 16f * density
+                rotationX = expandTiltX
+              }
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -575,8 +620,10 @@ fun ExpandedFolderOverlay(
           ) {
             val iconSize = (maxWidth / 4.8f).coerceIn(54.dp, 68.dp)
             val showAddTile =
-              isOrganizing && onAddAppToFolder != null && uniqueFolderApps.size < MAX_FOLDER_APPS
-            val totalSlots = uniqueFolderApps.size + (if (showAddTile) 1 else 0)
+              !isGoogleFolder && isOrganizing && onAddAppToFolder != null && uniqueFolderApps.size < MAX_FOLDER_APPS
+            val totalSlots =
+              if (isGoogleFolder) googleSlots.size
+              else uniqueFolderApps.size + (if (showAddTile) 1 else 0)
             val rowCount = ((totalSlots + 2) / 3).coerceAtLeast(1)
 
             Column(
@@ -591,13 +638,30 @@ fun ExpandedFolderOverlay(
                 ) {
                   for (colIdx in 0 until 3) {
                     val slotIdx = rowIdx * 3 + colIdx
-                    val app = uniqueFolderApps.getOrNull(slotIdx)
+                    val googleSlot = if (isGoogleFolder) googleSlots.getOrNull(slotIdx) else null
+                    val app =
+                      when {
+                        isGoogleFolder -> (googleSlot as? GoogleFolderSlot.Installed)?.app
+                        else -> uniqueFolderApps.getOrNull(slotIdx)
+                      }
+                    val fallbackSpec = (googleSlot as? GoogleFolderSlot.Fallback)?.spec
                     val isAddSlot = showAddTile && slotIdx == uniqueFolderApps.size
                     Box(
                       modifier = Modifier.weight(1f),
                       contentAlignment = Alignment.Center,
                     ) {
                       when {
+                        fallbackSpec != null -> {
+                          StaggeredFolderIconSlot(
+                            index = slotIdx,
+                            folderId = active.id,
+                          ) {
+                            GoogleFallbackTile(
+                              spec = fallbackSpec,
+                              iconSize = iconSize,
+                            )
+                          }
+                        }
                         app != null -> {
                           StaggeredFolderIconSlot(
                             index = slotIdx,
@@ -736,6 +800,7 @@ fun ExpandedFolderOverlay(
               testTag = "folder_ungroup_button",
             )
           }
+        }
         }
       }
 

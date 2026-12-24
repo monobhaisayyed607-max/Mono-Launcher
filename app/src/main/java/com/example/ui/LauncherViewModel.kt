@@ -303,15 +303,28 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       }
 
       if (apps.isNotEmpty()) {
-        val activeDock =
-          _uiState.value.settings.dockPackages.filter { it in validPackages }.ifEmpty { defaultDock }
+        val googleDefaults = appRepository.pickDefaultGoogleFolderPackages(apps)
         val homeDefaults =
           appRepository.pickDefaultHomePackages(
             allApps = apps,
-            dockPackages = activeDock,
-            maxCount = _uiState.value.settings.gridPreset.pageCapacity,
+            dockPackages = defaultDock,
+            maxCount = AppRepository.DEFAULT_ESSENTIAL_HOME_COUNT,
           )
-        preferencesRepository.ensureDefaultHomePagesPopulated(homeDefaults, validPackages)
+        preferencesRepository.ensureDefaultGoogleLayoutPopulated(
+          defaultDockPackages = defaultDock,
+          defaultHomePackages = homeDefaults,
+          googleFolderPackages = googleDefaults,
+          validPackages = validPackages,
+        )
+        val activeDock =
+          _uiState.value.settings.dockPackages.filter { it in validPackages }.ifEmpty { defaultDock }
+        val fallbackHomeDefaults =
+          appRepository.pickDefaultHomePackages(
+            allApps = apps,
+            dockPackages = activeDock,
+            maxCount = AppRepository.DEFAULT_ESSENTIAL_HOME_COUNT,
+          )
+        preferencesRepository.ensureDefaultHomePagesPopulated(fallbackHomeDefaults, validPackages)
       }
     }
   }
